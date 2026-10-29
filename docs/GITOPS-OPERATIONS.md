@@ -5,13 +5,14 @@ covers everything managed by ArgoCD after bootstrap completes — it is the
 same regardless of whether your cluster is a local k3d instance or a Hetzner
 Cloud VM.
 
-- **Bootstrap tracks** reach [Platform Ready](GITOPS-ROLLOUT.md#platform-ready--the-precondition)
-  — the cluster and platform layer: [MANUAL-BOOTSTRAP.md](MANUAL-BOOTSTRAP.md)
-  (local k3d, by hand) or [TERRAFORM-BOOTSTRAP.md](TERRAFORM-BOOTSTRAP.md) (Hetzner,
-  Terraform)
+- **Bootstrap tracks** reach Platform Ready
+  — the cluster and platform layer: [tutorial-paths/platform-local-byhand.md](tutorial-paths/platform-local-byhand.md)
+  (local k3d, by hand) or Terraform ([tutorial-paths/platform-local-terraform.md](tutorial-paths/platform-local-terraform.md)
+  for local k3d, [tutorial-paths/platform-hetzner-terraform.md](tutorial-paths/platform-hetzner-terraform.md)
+  for Hetzner)
 - **Shared bootstrap steps** (both tracks hand off to these at Platform Ready):
-  [SECRETS-BOOTSTRAP.md](SECRETS-BOOTSTRAP.md) then
-  [GITOPS-ROLLOUT.md](GITOPS-ROLLOUT.md); application images via
+  [tutorial-paths/secrets-load.md](tutorial-paths/secrets-load.md) then
+  [tutorial-paths/gitops-rollout.md](tutorial-paths/gitops-rollout.md); application images via
   [IMAGE-DEPLOY.md](IMAGE-DEPLOY.md)
 - **This document** explains what ArgoCD manages, how to make changes, and
   how to troubleshoot the GitOps layer
@@ -183,8 +184,9 @@ tests/
 
 The platform is the set of components a bootstrap track installs to reach
 Platform Ready. Both tracks install the same components in the same order — the
-[MANUAL-BOOTSTRAP.md](MANUAL-BOOTSTRAP.md) track by hand, the
-[TERRAFORM-BOOTSTRAP.md](TERRAFORM-BOOTSTRAP.md) track via
+[tutorial-paths/platform-local-byhand.md](tutorial-paths/platform-local-byhand.md) track by hand, the
+Terraform track ([tutorial-paths/platform-local-terraform.md](tutorial-paths/platform-local-terraform.md)
+/ [tutorial-paths/platform-hetzner-terraform.md](tutorial-paths/platform-hetzner-terraform.md)) via
 `infra/terraform/modules/platform`. This is the single description of what each
 one is and why it is configured the way it is; the bootstrap guides give the
 commands and link here for the rationale.
@@ -229,7 +231,7 @@ order is fixed.
    in git and ArgoCD applies it — this is the bootstrap boundary.
    **`server.insecure=true`** disables ArgoCD's own TLS listener; ztunnel provides
    mTLS between ArgoCD pods once the `argocd` namespace is enrolled in the mesh (a
-   post-install step in [GITOPS-ROLLOUT.md §1](GITOPS-ROLLOUT.md#1-enroll-argocd-in-the-mesh)),
+   post-install step in [tutorial-paths/gitops-rollout.md §1](tutorial-paths/gitops-rollout.md#1-enroll-argocd-in-the-mesh)),
    which makes ArgoCD's built-in TLS redundant.
 
 6. **ArgoCD Image Updater — the build→deploy loop.** Watches GHCR for new image
@@ -549,6 +551,8 @@ before starting a bootstrap guide; revisit as needed.
 | **kubeconfig** | A file that tells kubectl how to connect to a cluster (server address, credentials). k3d creates this automatically; Terraform retrieves it from the VM. Never commit to git. |
 | **RBAC** | Role-Based Access Control — Kubernetes' permission system. Who can do what, in which namespace. |
 | **PVC** | Persistent Volume Claim — request for disk storage that survives pod restarts. Used by PostgreSQL. |
+| **LimitRange** | Namespace-scoped default and ceiling for CPU and memory per container. A pod that declares no resource requests gets the namespace default. |
+| **Admission controller** | A component the Kubernetes API server calls before it stores a resource, which can reject the resource or modify it. Kyverno is ours. |
 
 ### Networking and security
 
@@ -557,13 +561,20 @@ before starting a bootstrap guide; revisit as needed.
 | **CNI** | Container Network Interface — the plugin providing pod networking. Without it, pods cannot communicate. Cilium is our CNI. |
 | **eBPF** | Extended Berkeley Packet Filter — a Linux kernel technology Cilium uses for high-performance NetworkPolicy enforcement. |
 | **NetworkPolicy** | Firewall rules between pods. "Default deny" means all traffic is blocked unless explicitly allowed. |
+| **CiliumNetworkPolicy** | Cilium's own policy resource. Same purpose as a Kubernetes NetworkPolicy, with match options the built-in type lacks, including source CIDR blocks. |
 | **Service mesh** | Infrastructure layer managing service-to-service traffic. Provides mTLS, L7 policy, observability. Istio is our mesh. |
 | **mTLS** | Mutual TLS — both sides of a connection present certificates and encrypt traffic. Istio does this automatically. |
-| **cert-manager** | Kubernetes controller that issues and renews TLS certificates automatically, from an ACME provider (Let's Encrypt) or an internal issuer. Installed in the bootstrap platform layer; its `Certificate` and `ClusterIssuer` CRDs are installed with its chart. |
+| **cert-manager** | Kubernetes controller that issues and renews TLS certificates automatically, from a provider that speaks ACME (Automatic Certificate Management Environment, the protocol Let's Encrypt uses) or an internal issuer. Installed in the bootstrap platform layer; its `Certificate` and `ClusterIssuer` CRDs are installed with its chart. |
+| **L4 / L7** | Layer 4 and layer 7 of the network stack. Layer 4 is the TCP connection — addresses, ports, encryption. Layer 7 is the application message inside it — HTTP method, path, headers, JWT. |
+| **Ambient mode** | Istio's sidecar-less deployment model. Mesh traffic is carried by a per-node layer 4 proxy (ztunnel) and an optional per-namespace layer 7 proxy (waypoint), instead of a proxy container inside every pod. A namespace joins by carrying the label `istio.io/dataplane-mode: ambient`. |
 | **ztunnel** | Istio ambient mode's L4 proxy. DaemonSet on every node. Encrypts all traffic between enrolled pods. Transparent — no sidecar. |
+| **HBONE** | HTTP-Based Overlay Network Environment — the tunnel ztunnel uses in ambient mode. Every connection between enrolled pods becomes a mutually authenticated stream on TCP 15008, so NetworkPolicy sees port 15008 rather than the application's own port. |
+| **SNAT** | Source Network Address Translation — rewriting the source address of a packet. ztunnel SNATs kubelet health probes, so they arrive from `169.254.7.127` rather than from the node address. |
 | **Waypoint proxy** | Istio ambient mode's L7 proxy. Per-namespace Envoy instance for JWT validation and authorization policies. |
+| **PeerAuthentication** | Istio resource setting whether mTLS is required between pods. `STRICT` rejects every plaintext connection. |
 | **Envoy** | High-performance proxy used by Istio. Handles connections, load balancing, policy enforcement. |
 | **EnvoyFilter** | Istio CRD for low-level Envoy configuration. Used here to strip forged identity headers. |
+| **ext_authz** | Envoy's external authorization filter. Envoy holds a request, asks an outside service whether to allow it, and enforces the answer. The waypoint uses it to consult OPA. |
 | **Pod Security Standards (PSS)** | Kubernetes-native security profiles: `privileged` (no restrictions), `baseline` (prevents known exploits), `restricted` (maximum hardening). |
 | **SPIFFE** | Identity standard for mTLS certificates. Each pod gets a unique cryptographic identity (SPIFFE ID). |
 
@@ -576,6 +587,10 @@ before starting a bootstrap guide; revisit as needed.
 | **OIDC** | OpenID Connect — authentication protocol built on OAuth2. Keycloak implements OIDC. |
 | **PKCE** | Proof Key for Code Exchange — OAuth2 extension preventing authorization code interception. Used for browser-based login. |
 | **Realm** | Keycloak concept — an isolated tenant with its own users, roles, and clients. |
+| **IdP** | Identity provider — the service that authenticates users and issues tokens. Keycloak is ours. |
+| **ROPC** | Resource Owner Password Credentials — an OAuth2 grant in which the client posts a username and password straight to the token endpoint. Useful in tests; discouraged in production because the password passes through the client. |
+| **Confidential / public client** | Two kinds of Keycloak client registration. A confidential client holds a client secret and runs on a server. A public client holds no secret because it runs in a browser, so it relies on PKCE instead. |
+| **Protocol mapper** | Keycloak rule controlling which claims an issued token carries and what they are named. The `register` realm must emit `sub`, `email` and the realm roles, because the waypoint reads those claims. |
 | **OPA** | Open Policy Agent — general-purpose policy engine. Evaluates Rego rules for role-based gating. |
 | **Rego** | Policy language for OPA. Declarative rules like "allow if user has editor role". |
 
@@ -596,9 +611,14 @@ before starting a bootstrap guide; revisit as needed.
 | **Self-healing** | ArgoCD reverting manual cluster changes to match git. Prevents configuration drift. |
 | **Drift** | When cluster state diverges from git. ArgoCD detects and corrects drift automatically. |
 | **Helm chart** | Package of Kubernetes YAML templates + values. Like apt packages, but for Kubernetes. |
-| **SOPS** | Secrets OPerationS — encrypts/decrypts secret files. Values encrypted, keys visible for auditability. Both environments use SOPS; the operator applies decrypted Secrets by hand (`sops -d \| kubectl apply`), ArgoCD never decrypts. See [SECRETS-BOOTSTRAP.md](SECRETS-BOOTSTRAP.md). |
+| **SOPS** | Secrets OPerationS — encrypts/decrypts secret files. Values encrypted, keys visible for auditability. Both environments use SOPS; the operator applies decrypted Secrets by hand (`sops -d \| kubectl apply`), ArgoCD never decrypts. See [tutorial-paths/secrets-load.md](tutorial-paths/secrets-load.md). |
 | **age** | Modern encryption tool. SOPS uses age keypairs for encrypting secret files (replaces GPG). |
 | **GHCR** | GitHub Container Registry — hosts Docker images. Image Updater polls it for new versions. |
+| **PAT** | Personal Access Token — a GitHub credential used in place of a password for HTTPS git access and API calls. Scoped to chosen permissions and revocable on its own. |
+| **Deploy key** | An SSH public key registered on a single GitHub repository. It grants access to that repository only, and is read-only unless write access is explicitly enabled. |
+| **Sync wave** | Ordering annotation on a resource ArgoCD manages (`argocd.argoproj.io/sync-wave`). ArgoCD applies lower waves first and waits for them to become healthy, which is how an ordering such as "database before the service that uses it" is expressed. |
+| **Kustomize** | Kubernetes configuration tool that layers patches over a base set of YAML files. An ArgoCD Application can render either a Helm chart or a Kustomize directory. |
+| **Conftest** | Command-line tool that runs Rego policies against configuration files. Used here to check manifests before they are committed, with no cluster involved. |
 
 ---
 

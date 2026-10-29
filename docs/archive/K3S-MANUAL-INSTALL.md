@@ -1,7 +1,7 @@
 > **⚠️ ARCHIVED (2026-07-07) — not maintained.** This imperative manual `k3s`
 > install is superseded by the two supported bootstrap paths:
-> [MANUAL-BOOTSTRAP.md](../MANUAL-BOOTSTRAP.md) (local k3d) and
-> [K3S-GITOPS-BOOTSTRAP.md](../K3S-GITOPS-BOOTSTRAP.md) (Terraform/Hetzner).
+> [tutorial-paths/platform-local-byhand.md](../tutorial-paths/platform-local-byhand.md) (local k3d by hand)
+> and [tutorial-paths/platform-hetzner-terraform.md](../tutorial-paths/platform-hetzner-terraform.md) (Terraform/Hetzner).
 > Both share the identical GitOps layer. This doc is retained for reference
 > only; its commands are not exercised by any pipeline and may have drifted.
 

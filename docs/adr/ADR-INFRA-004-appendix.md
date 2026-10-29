@@ -214,7 +214,7 @@ are deployed.
 | Keycloak (JWT issuer) | ✅ | ✅ | ✅ |
 
 "k3d (target)" reflects the decision in ADR-INFRA-004 §3: waypoint deployed
-as one of the final rollout steps (GITOPS-ROLLOUT §8), shared by both environments.
+as one of the final rollout steps (tutorial-paths/gitops-rollout.md §8), shared by both environments.
 
 ---
 

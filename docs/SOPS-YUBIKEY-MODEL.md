@@ -3,7 +3,7 @@
 Hardware-backed secret management for a GitOps repository using SOPS, age, and
 `age-plugin-yubikey`. This is the **why-it-is-safe reference**; the operational
 runbook (install, generate, encrypt, apply) is
-[SECRETS-BOOTSTRAP.md](SECRETS-BOOTSTRAP.md).
+[tutorial-paths/secrets-load.md](tutorial-paths/secrets-load.md).
 
 - **Goal**: the day-to-day private key is hardware-bound and never sits on disk;
   losing that key never strands the ciphertext
@@ -18,7 +18,7 @@ runbook (install, generate, encrypt, apply) is
 > production. Two recipients cost one extra offline keypair and remove the
 > single-key failure where losing one key strands every secret. A single
 > recipient is acceptable only for a throwaway cluster whose encrypted values
-> are all regenerable. See [SECRETS-BOOTSTRAP.md](SECRETS-BOOTSTRAP.md) for the
+> are all regenerable. See [tutorial-paths/secrets-load.md](tutorial-paths/secrets-load.md) for the
 > integration point.
 
 ---
@@ -147,7 +147,7 @@ plaintext = sops_decrypt_yubikey("infra/secrets/postgres.enc.yaml", PRIV_YK_on_c
 kubectl_apply(plaintext)   # plaintext exists only in the pipe
 
 # There is NO cluster-side age key and NO ArgoCD decryption. Repeat on every
-# cluster (re)creation. See SECRETS-BOOTSTRAP.md §6.
+# cluster (re)creation. See tutorial-paths/secrets-load.md §6.
 ```
 
 ### Use Case 4: Inspect a secret locally (dev work)
@@ -233,7 +233,7 @@ never exposed to any running system.
 The operational steps (install `age-plugin-yubikey`, harden the PIV applet,
 generate the on-chip identity with PIN policy `once` / touch policy `always`,
 generate the offline backup, write `.sops.yaml`) are in
-[SECRETS-BOOTSTRAP.md](SECRETS-BOOTSTRAP.md). This document is the model and
+[tutorial-paths/secrets-load.md](tutorial-paths/secrets-load.md). This document is the model and
 threat reasoning behind them.
 
 ---
@@ -243,5 +243,5 @@ threat reasoning behind them.
 - [age-plugin-yubikey](https://github.com/str4d/age-plugin-yubikey) — the plugin
 - [SOPS](https://github.com/getsops/sops) — Secrets OPerationS
 - [age](https://age-encryption.org/) — the encryption tool
-- [SECRETS-BOOTSTRAP.md](SECRETS-BOOTSTRAP.md) — the operational runbook
+- [tutorial-paths/secrets-load.md](tutorial-paths/secrets-load.md) — the operational runbook
 - [ADR-INFRA-006](adr/ADR-INFRA-006.md) — per-namespace secret split and rotation policy

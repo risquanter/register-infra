@@ -5,7 +5,7 @@
 #   - Primary: YubiKey PIV identity (on-chip, touch-to-use) — day-to-day encrypt/decrypt.
 #   - Backup:  offline age key (stored off-machine) — recovery only, never in a cluster.
 #
-# See docs/SECRETS-BOOTSTRAP.md for how these recipients are generated and used.
+# See docs/tutorial-paths/secrets-load.md for how these recipients are generated and used.
 creation_rules:
   - path_regex: infra/secrets/.*\.yaml$
     age: >-

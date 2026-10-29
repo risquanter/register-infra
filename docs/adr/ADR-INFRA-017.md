@@ -116,7 +116,7 @@ sops = "3.9.1"
 | `mise.toml` | Exact version pins per tool via §2-correct backends; §6 approval records in-file; `[tasks]` command definitions |
 | `mise.lock` | Committed checksum lock where the backend supports it |
 | `.github/workflows/*.yaml` | Thin CI — `jdx/mise-action` (SHA-pinned) + `mise install` + `mise run <task>`; no per-tool setup actions, no inline versions |
-| `docs/MANUAL-BOOTSTRAP.md`, `docs/START-HERE.md`, `docs/TERRAFORM-BOOTSTRAP.md` | Cite `mise run <task>` / the pinned toolchain instead of ad-hoc installs |
+| `docs/START-HERE.md`, `docs/tutorial-paths/platform-local-byhand.md`, `docs/tutorial-paths/platform-local-terraform.md`, `docs/tutorial-paths/platform-hetzner-terraform.md` | Cite `mise run <task>` / the pinned toolchain instead of ad-hoc installs |
 
 ---
 

@@ -764,6 +764,30 @@ for hardening register-server against compromise in the first place.
   The two items above both presume one. If cluster-wide tracing is not wanted yet,
   record that in an ADR and remove the `observability` namespace rather than leaving
   it as a reservation — an empty namespace reads as pending work indefinitely.
+- [ ] **Decide what collects the application's log lines, which is a separate
+  question from the three items above.** Those concern traces and metrics, which
+  the application exports over the OpenTelemetry Protocol. Its log lines take a
+  different route and are not part of that export: they go to standard output and
+  stop there. The `register` repository's own entry records the application half —
+  no OpenTelemetry log provider, no appender, a synchronous console appender — and
+  states that whether logs should leave the process at all is open there.
+
+  What this repository owns is what happens to them once they do leave. Nothing
+  here collects a pod's standard output today: there is no log shipper, no
+  aggregation backend, and the `observability` namespace named above is empty. So
+  a log line written in a cluster survives only as long as the pod, and is read
+  only by whoever runs `kubectl logs`.
+
+  This is recorded as a kick-off point and is deliberately not designed here.
+  Collecting standard output and ingesting an OpenTelemetry log pipeline are two
+  different answers with different costs, and which one fits depends on decisions
+  not yet made — including whether a collector is deployed at all. Two facts worth
+  carrying into that examination: the application's error-handling work has
+  deliberately made request-failure logging exhaustive, so the volume a cluster
+  would collect is higher than it was; and no retention or access policy exists
+  for it. The access half is the one that bears on security, because a log's
+  readers are a wider and differently-privileged set than the holders of any one
+  workspace key.
 
 > **Telemetry responsibility boundary (settled 2026-10-11).** Every
 > infrastructure-side telemetry concern is this repository's: whether a collector

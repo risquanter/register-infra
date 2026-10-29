@@ -8,12 +8,12 @@ understand it once here; the other docs reference this file for the details
 rather than repeating them.
 
 - **One-time registry setup** is **not** here. Creating the local registry
-  (image-repo point 1) is part of reaching Platform Ready — [MANUAL-BOOTSTRAP.md
-  §1.1](MANUAL-BOOTSTRAP.md) by hand, or `create_local_registry=true` in
-  `envs/local`. The `ghcr-pull` secret for the GHCR points (2 and 3) is created in
-  [SECRETS-BOOTSTRAP.md](SECRETS-BOOTSTRAP.md).
+  (image-repo point 1) is in [tutorial-paths/registry-local-create.md](tutorial-paths/registry-local-create.md)
+  (by hand) or `create_local_registry=true` in `envs/local` (automated). The `ghcr-pull` secret
+  for the GHCR points (2 and 3) is created in
+  [tutorial-paths/ghcr-pull-create.md](tutorial-paths/ghcr-pull-create.md).
 - **First rollout** cites this doc as a precondition
-  ([GITOPS-ROLLOUT.md §5](GITOPS-ROLLOUT.md#5-ensure-application-images-are-in-the-registry)):
+  ([tutorial-paths/gitops-rollout.md §5](tutorial-paths/gitops-rollout.md#5-ensure-application-images-are-in-the-registry)):
   the images must be in the registry before the root app syncs.
 
 > **Only three images go through this loop** — the ones built from the
@@ -146,7 +146,7 @@ local cluster and point 3 on Hetzner; both are supported, tested paths.
   You stop running this loop by hand once Image Updater is wired.
 
 The `ghcr-pull` secret (read-only GHCR pull credential) is created during
-bootstrap ([SECRETS-BOOTSTRAP.md](SECRETS-BOOTSTRAP.md)); it is the only
+bootstrap ([tutorial-paths/ghcr-pull-create.md](tutorial-paths/ghcr-pull-create.md)); it is the only
 cluster-side prerequisite for the GHCR points.
 
 ---
