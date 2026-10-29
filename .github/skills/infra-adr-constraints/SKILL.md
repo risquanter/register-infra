@@ -379,4 +379,7 @@ All ADRs present in `docs/adr/` are live regardless of their "Status:" field.
 Deletion is the only form of archival — a file that exists is in force.
 Treat every existing ADR document as accepted for alignment purposes.
 
-Current ADRs in force: ADR-INFRA-001 through ADR-INFRA-016.
+Current ADRs in force: ADR-INFRA-001 through ADR-INFRA-017, plus the
+ADR-INFRA-002 and ADR-INFRA-004 appendices, which carry detail belonging to
+their parent and rule no subject of their own. `ADR-00X.md` is the authoring
+template for a new ADR and is not a decision record.

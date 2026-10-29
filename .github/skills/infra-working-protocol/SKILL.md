@@ -127,7 +127,9 @@ A bats failure or conftest violation encountered during work is **yours to fix**
    added to that skill's interaction table. The distillation is what is loaded
    instead of reading every ADR, so an ADR change that does not reach it is a
    silent gap: an uncovered constraint reads exactly like no constraint. It is
-   in scope, never a follow-up.
+   in scope, never a follow-up. The method that document follows — the three
+   layers it needs, which rules may be restated and which are routed, and what a
+   corpus change owes — is the global `adr-distillation` skill.
 
 ### Review phase (after implementation)
 
@@ -163,5 +165,4 @@ A step or phase is **not complete** without:
 > **Before committing:** run `infra-code-quality-review` on the diff. All MUST-FIX findings
 > block the commit. For changes touching authentication, authorization, NetworkPolicy,
 > secrets, or supply chain: also run `infra-security-review` on the same diff.
-> The global `requesting-code-review` skill (or `infra-requesting-review`) can be used
-> to structure the presentation.
+> `infra-requesting-review` can be used to structure the presentation.
