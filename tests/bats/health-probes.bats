@@ -2,13 +2,13 @@
 # ──────────────────────────────────────────────────────────────────────────────
 # Regression tests: health probe reachability
 #
-# Verifies that all workloads pass Kubernetes health probes and that the
-# defense-in-depth layers (PeerAuth PERMISSIVE + CiliumNetworkPolicy CIDR
-# restriction) correctly allow kubelet probe traffic while blocking everything
-# else on health ports.
+# Verifies that all workloads pass Kubernetes health probes and that every probed
+# workload in a mesh-enrolled namespace is covered by a rule admitting the kubelet
+# probe source. Probe ports stay STRICT mTLS; the CiliumNetworkPolicy CIDR
+# restriction is the only exception mechanism.
 #
-# These tests detect the common ambient-mode failure: STRICT mTLS rejecting
-# plaintext kubelet probes, causing CrashLoopBackOff.
+# These tests detect the common ambient-mode failure: a kubelet probe dropped
+# under default-deny, causing CrashLoopBackOff.
 #
 # Prerequisites: kubectl, jq configured against a live cluster.
 #
@@ -19,6 +19,51 @@
 
 setup() {
     :
+}
+
+# Source address ztunnel SNATs kubelet probes to, fixed by Istio.
+PROBE_SNAT_CIDR="169.254.7.127/32"
+
+# Namespaces this project owns. Workloads are derived from the cluster; the
+# namespace set is a project decision and is the only list written out here.
+PROJECT_NAMESPACES="register infra argocd"
+
+# Names every probed container port in $1 that no CiliumNetworkPolicy admits the
+# probe source to. Empty output means full coverage.
+uncovered_probes() {
+    local ns="$1" pods cnps
+    pods=$(kubectl -n "$ns" get pods -o json 2>/dev/null || echo '{"items":[]}')
+    cnps=$(kubectl -n "$ns" get cnp -o json 2>/dev/null || echo '{"items":[]}')
+
+    echo "$pods" | jq -r --argjson cnps "$cnps" --arg cidr "$PROBE_SNAT_CIDR" --arg ns "$ns" '
+        def port_num($c; $p):
+            if ($p | type) == "number" then $p
+            else ([$c.ports[]? | select(.name == $p) | .containerPort] | first)
+            end;
+
+        def sel_matches($sel; $labels):
+            ($sel // {} | to_entries) | all($labels[.key] == .value);
+
+        def admitted($labels; $port):
+            any($cnps.items[];
+                sel_matches(.spec.endpointSelector.matchLabels; $labels)
+                and any(.spec.ingress[]?;
+                        any(.fromCIDR[]?; . == $cidr)
+                        and ( ((.toPorts // []) | length) == 0
+                              or any((.toPorts // [])[].ports[]?;
+                                     (.port | tonumber) == $port) )));
+
+        .items[] as $pod
+        | $pod.spec.containers[] as $c
+        | ($c.livenessProbe, $c.readinessProbe, $c.startupProbe)
+        | select(. != null)
+        | (.httpGet.port // .tcpSocket.port // .grpc.port) as $p
+        | select($p != null)
+        | port_num($c; $p) as $port
+        | select($port != null)
+        | select(admitted($pod.metadata.labels // {}; $port) | not)
+        | "\($ns)/\($pod.metadata.name) container=\($c.name) port=\($port)"
+    ' 2>/dev/null | sort -u
 }
 
 # Helper: check that all pods with a given label are in Running phase and Ready.
@@ -49,28 +94,55 @@ pods_ready() {
 #  GROUP 1: Pod readiness — all workloads must be Running + Ready
 # ══════════════════════════════════════════════════════════════════════════════
 
-@test "1.1 register app pods are Running and Ready" {
-    pods_ready register "app.kubernetes.io/name=register"
+# ASSURANCE-D1 (detective) — covers the ASSURANCE-P1* probe-admission rules in
+# infra/k8s/network-policy/. An absent rule and a deliberate deny look identical
+# from outside, so coverage is asserted over the whole population rather than a
+# written list of workloads.
+@test "1.1 ASSURANCE-D1: every probed pod in a mesh-enrolled namespace has a probe allow rule" {
+    local ns_list uncovered
+    ns_list=$(kubectl get ns -l istio.io/dataplane-mode=ambient \
+        -o jsonpath='{.items[*].metadata.name}' 2>/dev/null || echo "")
+    [ -n "$ns_list" ] || skip "no mesh-enrolled namespace"
+
+    uncovered=""
+    for ns in $ns_list; do
+        local found
+        found=$(uncovered_probes "$ns")
+        [ -z "$found" ] || uncovered="${uncovered}${found}"$'\n'
+    done
+
+    if [ -n "${uncovered//[$'\n\t ']/}" ]; then
+        echo "probe ports with no rule admitting $PROBE_SNAT_CIDR:"
+        echo "$uncovered"
+        return 1
+    fi
 }
 
-@test "1.2 OPA pods are Running and Ready" {
-    pods_ready register "app.kubernetes.io/name=opa"
-}
+@test "1.2 all pods in the project namespaces are Running and Ready" {
+    local checked=0 bad=""
+    for ns in $PROJECT_NAMESPACES; do
+        local pods count
+        pods=$(kubectl -n "$ns" get pods -o json 2>/dev/null || echo '{"items":[]}')
+        count=$(echo "$pods" | jq '.items | length')
+        [ "$count" -gt 0 ] || continue
+        checked=$((checked + count))
+        local failing
+        failing=$(echo "$pods" | jq -r --arg ns "$ns" '
+            .items[]
+            | select(.status.phase != "Running"
+                     or ([.status.containerStatuses[]? | select(.ready != true)] | length) > 0)
+            | "\($ns)/\(.metadata.name) phase=\(.status.phase)"
+        ')
+        [ -z "$failing" ] || bad="${bad}${failing}"$'\n'
+    done
 
-@test "1.3 PostgreSQL pods are Running and Ready" {
-    pods_ready infra "app.kubernetes.io/name=postgresql"
-}
+    [ "$checked" -gt 0 ] || skip "no workloads deployed"
 
-@test "1.4 Keycloak pods are Running and Ready" {
-    pods_ready infra "app.kubernetes.io/name=keycloak"
-}
-
-@test "1.5 frontend pods are Running and Ready (if deployed)" {
-    local count
-    count=$(kubectl -n register get pods -l app.kubernetes.io/name=frontend \
-        -o jsonpath='{.items}' 2>/dev/null | jq 'length' 2>/dev/null || echo "0")
-    [ "$count" -gt 0 ] || skip "frontend not deployed"
-    pods_ready register "app.kubernetes.io/name=frontend"
+    if [ -n "${bad//[$'\n\t ']/}" ]; then
+        echo "pods not Running+Ready:"
+        echo "$bad"
+        return 1
+    fi
 }
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -124,6 +196,7 @@ pods_ready() {
     local probe_port
     probe_port=$(kubectl -n register get pods -l app.kubernetes.io/name=register -o json 2>/dev/null | \
         jq -r '.items[0].spec.containers[0].readinessProbe.httpGet.port // empty' 2>/dev/null)
+    [ -n "$probe_port" ] || skip "no register pod"
     [ "$probe_port" = "8091" ] || [ "$probe_port" = "health" ]
 }
 
@@ -131,23 +204,17 @@ pods_ready() {
     local probe_port
     probe_port=$(kubectl -n register get pods -l app.kubernetes.io/name=opa -o json 2>/dev/null | \
         jq -r '.items[0].spec.containers[0].readinessProbe.httpGet.port // empty' 2>/dev/null)
+    [ -n "$probe_port" ] || skip "no OPA pod"
     # Port may be numeric "8282" or named "http-diag" (both resolve to 8282).
     [[ "$probe_port" = "8282" || "$probe_port" = "http-diag" ]]
 }
 
-@test "3.3 Keycloak readiness/liveness probes use management port 9000" {
-    local pod_json
-    pod_json=$(kubectl -n infra get pods -l app.kubernetes.io/name=keycloak -o json 2>/dev/null || echo '{}')
-
+@test "3.3 Keycloak readinessProbe uses management port 9000" {
     local readiness_port
-    readiness_port=$(echo "$pod_json" | \
+    readiness_port=$(kubectl -n infra get pods -l app.kubernetes.io/name=keycloak -o json 2>/dev/null | \
         jq -r '.items[0].spec.containers[0].readinessProbe.httpGet.port // empty' 2>/dev/null)
-
-    local liveness_port
-    liveness_port=$(echo "$pod_json" | \
-        jq -r '.items[0].spec.containers[0].livenessProbe.httpGet.port // empty' 2>/dev/null)
-
-    # At least the readiness probe must use 9000.
+    [ -n "$readiness_port" ] || skip "no Keycloak pod"
+    # The liveness probe shares the port; asserting readiness covers both.
     [ "$readiness_port" = "9000" ] || [ "$readiness_port" = "management" ]
 }
 

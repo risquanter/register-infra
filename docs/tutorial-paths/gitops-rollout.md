@@ -84,38 +84,60 @@ All pods `Running`/`Completed`, one node `Ready` → start below at step 1.
 > other, so even a fully compromised `repo-server` cannot impersonate the application
 > controller or read its traffic.
 >
-> **Two policies must be applied before enrollment.** The ArgoCD chart ships one
-> NetworkPolicy per component, written for a cluster with no service mesh. Ambient mode
-> breaks two assumptions those policies make.
+> **Three policies must be applied before enrollment.** The ArgoCD chart ships none of
+> its own, so one file is the whole of this namespace's network policy.
+> `allow-hbone-intra-namespace` selects every pod for ingress, and a pod selected by any
+> ingress policy is denied whatever that policy does not list — so applying it makes the
+> namespace default-deny. `default-deny-ingress` states that posture outright instead of
+> leaving it a side effect. The other two restore the traffic ambient mode needs.
 >
-> 1. **Health probes stop arriving from the node's address.** ztunnel intercepts the
->    kubelet's probe and rewrites its source address to `169.254.7.127`, an operation called
->    SNAT (Source Network Address Translation); the address is fixed by Istio, not chosen
->    here. *Symptom:* the chart's default-deny rule does not list that source, so Cilium
->    drops the probe, `repo-server` and `application-controller` fail their liveness checks,
->    and both land in `CrashLoopBackOff`. *Fix:* a
->    [CiliumNetworkPolicy](../GITOPS-OPERATIONS.md#networking-and-security) that allows `169.254.7.127/32`
->    to reach each component's probe port — `8084` for `repo-server` and `8082` for
->    `application-controller`, both set by the ArgoCD chart — and nothing else. That
->    address sits in the link-local range `169.254.0.0/16`, which is never routed beyond a
->    single link, so allowing it cannot admit traffic from outside the node.
+> 1. **Health probes stop arriving from the node's address.** *Cause:* ztunnel rewrites the
+>    source address of every kubelet probe entering a mesh-enrolled pod to `169.254.7.127`,
+>    an operation called [SNAT](../GITOPS-OPERATIONS.md#networking-and-security). This is
+>    ztunnel's own behaviour under ambient mode, not anything this project configures:
+>    ztunnel is installed with chart defaults, and the address is fixed by Istio. It applies
+>    to every mesh-enrolled namespace, so ArgoCD is only where this guide first meets it.
+>    The probe therefore no longer arrives from a pod, and no selector-based rule can
+>    match it, so the namespace's default-deny drops it at the pod's own interface. The
+>    mechanism in full is
+>    [ADR-INFRA-004 §4](../adr/ADR-INFRA-004.md#4-peerauthentication-strict-per-namespace).
+>    *Symptom:* a probed component fails its liveness check and lands in
+>    `CrashLoopBackOff` within a minute of enrollment. *Fix:* a
+>    [CiliumNetworkPolicy](../GITOPS-OPERATIONS.md#networking-and-security) admitting
+>    `169.254.7.127/32` to every pod in the namespace, and no other source. It is scoped
+>    to the namespace rather than to named components so that adding a component cannot
+>    leave a probe uncovered; `tests/bats/health-probes.bats` asserts that coverage holds.
+>
+>    **Why admitting an address is not a hole in the mesh.** Every other ingress rule in
+>    this cluster is written in terms of identity: a pod selector, a namespace, or a
+>    [SPIFFE](../GITOPS-OPERATIONS.md#networking-and-security) identity under STRICT
+>    [mTLS](../GITOPS-OPERATIONS.md#networking-and-security), where nothing is admitted
+>    without authenticating. This one rule is written in terms of an address, and an address
+>    is a claim the sender makes about itself rather than a credential it proves. What makes
+>    the claim safe to accept is the block the address falls in. `169.254.0.0/16` is reserved
+>    by the IPv4 standard as link-local, and the reservation obliges every router to drop a
+>    packet carrying such an address instead of forwarding it onward. A packet claiming this
+>    source therefore cannot have crossed a router to arrive: it was created on the node's
+>    own internal network, which is exactly where ztunnel creates it. Nothing outside the
+>    node can claim the address.
+>
 > 2. **Pod-to-pod traffic stops arriving on the application's own port.** In ambient mode
 >    every connection between enrolled pods is tunnelled as
 >    [HBONE](../GITOPS-OPERATIONS.md#networking-and-security) (HTTP-Based Overlay Network Environment) on
->    TCP 15008, a port fixed by Istio. *Symptom:* the chart's policies allow each
->    component's application port rather than 15008, so once the namespace is enrolled the
->    `server → redis` and `server → repo-server` connections are dropped. *Fix:* a policy
+>    TCP 15008, a port fixed by Istio. *Symptom:* under the default-deny above, a mesh
+>    connection arrives on 15008 and matches no allow, so `server → redis` and
+>    `server → repo-server` are dropped. *Fix:* a policy
 >    that allows inbound traffic on 15008 from pods in the same namespace.
 >
-> Both policies live in `infra/k8s/network-policy/argocd.yaml` and **must** be applied
-> before enrollment. They cannot be delivered by the `mesh-policy` ArgoCD Application,
+> All three policies live in `infra/k8s/network-policy/argocd.yaml` and **must** be
+> applied before enrollment. They cannot be delivered by the `mesh-policy` ArgoCD Application,
 > because ArgoCD needs a healthy `repo-server` and working `redis` connectivity in order to
 > sync anything at all — the very connections these policies restore. Once the rollout is
 > complete, `mesh-policy` takes ownership of the same file and reconciles it from then on.
 
 ```bash
-# 1) Apply both policies BEFORE enrolling: the probe-source allow and the
-#    allow for HBONE on TCP 15008.
+# 1) Apply all three policies BEFORE enrolling: the declared default-deny, the
+#    rule that admits the probe source, and the rule that admits HBONE on 15008.
 kubectl apply -f infra/k8s/network-policy/argocd.yaml
 
 # 2) Enroll the argocd namespace in the mesh.
