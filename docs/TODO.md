@@ -847,6 +847,14 @@ for hardening register-server against compromise in the first place.
   on toolchain changes, or mount a persistent cache into the build. Pipeline owner:
   `register` TODO item 39 (image creation moving to GitHub Actions). Current image
   layout and its rationale: `register` ADR-026 §4.
+- [ ] **ADR-INFRA-010 names a lookup the application no longer has.** Its context says
+  the application "calls `check()` and `listAccessible()`". `register` removed
+  `listAccessible` on 2026-11-10 (`PLAN-UES-UNIFIED-ERROR-SHAPE.md` §3.6): it had no
+  caller, and its one planned consumer waits on a Layer 1 decision recorded in
+  `register`'s `AUTHORIZATION-PLAN.md` L1.4. The application calls `check()` only.
+  Correct the sentence when the record is next touched; nothing in this repository's
+  manifests depends on the lookup, and whether the service account keeps its
+  `lookup_resources` read scope is this repository's call.
 - [ ] **Cross-repo status alignment**: done 2026-07-04; re-run 2026-07-05 against code (found AUTH-PHASES.md stale); **re-run 2026-07-06 — all three flagged app-side blockers confirmed resolved in code** (`register.spicedb` block, `BootstrapProvisionerSpiceDB`, server-it T-S1–T-S10), and AUTH-PHASES.md itself has since been refreshed to match (`85ebbd9`). **No app-side code blocker remains on the L2 critical path** — only an image deploy. Next re-run trigger: register image deployed to cluster (then re-verify Step 2 §auth-mode-switch status codes and Step 4 BATS suites live).
 
 ---
