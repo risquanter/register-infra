@@ -109,10 +109,10 @@ mode, ztunnel forwards node-local kubelet health probes to the application even
 though STRICT rejects unauthenticated pod traffic. ztunnel SNATs the probe's source
 to the link-local address `169.254.7.127` before it enters the pod's netns, so
 Cilium sees identity `world` (not `host`) — under default-deny the probe is dropped
-unless a CiliumNetworkPolicy admits exactly `fromCIDR: 169.254.7.127/32` to the
-probe port. Every probe port therefore stays STRICT for pod-to-pod traffic while
-the health check still succeeds (verified: pods pass HTTP liveness/readiness from
-scratch under namespace-wide STRICT with only the CiliumNetworkPolicy). A
+unless a CiliumNetworkPolicy admits `fromCIDR: 169.254.7.127/32`. Every probe port
+therefore stays STRICT for pod-to-pod traffic while the health check still
+succeeds (verified: pods pass HTTP liveness/readiness from scratch under
+namespace-wide STRICT with only the CiliumNetworkPolicy). A
 port-level PERMISSIVE PeerAuthentication is **unnecessary and strictly weaker** —
 see Code Smells.
 
@@ -132,25 +132,39 @@ PostgreSQL's `pg_isready`), which never touch the network.
 > the rule above (`allow-ingress-spicedb-healthcheck`); **no port-level PERMISSIVE
 > exception remains in any security namespace.**
 
-**Checklist — enrolling a new service in the mesh.** The probe rules are
-hand-written per service; forgetting one presents as liveness-probe i/o timeouts
-and CrashLoopBackOff shortly after enrollment. Before enrolling, walk this list:
+**Checklist — enrolling a namespace in the mesh.** A missing probe rule presents
+as liveness-probe i/o timeouts and CrashLoopBackOff shortly after enrollment.
+Before enrolling, walk this list:
 
-1. Network probe port (`httpGet`/`grpc`/`tcpSocket`)? → add an
-   `allow-ingress-<svc>-healthcheck` CiliumNetworkPolicy
-   (`fromCIDR: 169.254.7.127/32` → the probe port) in the namespace's
-   network-policy file. `exec` probes need nothing.
-2. Namespace (or the service's own chart) default-denies ingress? → confirm
-   HBONE (TCP 15008) intra-namespace ingress is allowed, or pod-to-pod calls
-   to the service will drop after enrollment.
-3. Rendered pod labels must match the policy's `endpointSelector` — verify
-   against the chart's `_helpers.tpl`, not from memory.
+1. Add one `allow-ingress-kubelet-healthcheck` CiliumNetworkPolicy to that
+   namespace's network-policy file: `endpointSelector: {}`,
+   `fromCIDR: 169.254.7.127/32`, no `toPorts`, and `enableDefaultDeny` false for
+   both directions so the rule admits without denying. One rule covers every
+   workload in the namespace, including ones added later. `exec` probes are
+   unaffected.
+2. Namespace default-denies ingress? → confirm HBONE (TCP 15008) intra-namespace
+   ingress is allowed, or pod-to-pod calls will drop after enrollment. A policy
+   of ours with `podSelector: {}` imposes default-deny itself, so the answer is
+   yes wherever `allow-hbone-intra-namespace` is present, whatever the chart
+   ships.
+3. For any rule that does carry an `endpointSelector`, the rendered pod labels
+   must match it — verify against the chart's `_helpers.tpl`, not from memory.
 
-The per-service copies are a deliberate trade-off: maximal explicitness and
-per-port least privilege, at the cost of one hand-written rule per service. A
-generalized mechanism (Helm library template or a port-scoped
-CiliumClusterwideNetworkPolicy) has been considered and not adopted — revisit
-if the copy count or omission incidents grow.
+One rule per namespace rather than per service. A process able to source
+`169.254.7.127` runs in the node's host network namespace and can already reach
+any pod without using the network, so per-port scoping of that source constrains
+no attacker the node boundary has not already lost to. The cost it did carry was
+a hand-written rule per service, where an omission is invisible until the
+workload crash-loops. `tests/bats/health-probes.bats` asserts coverage over the
+whole population of probed pods in enrolled namespaces, so an uncovered probe
+fails a test rather than a deployment.
+
+Two constraints the probe path imposes on the CNI. Cilium must not run with
+`bpf.masquerade=true`, which Istio documents as leaving ambient health checks
+non-functional; the iptables implementation is the supported one. A dual-stack
+or IPv6 cluster needs `fd16:9254:7127:1337:ffff:ffff:ffff:ffff/128` in the same
+rule, because ambient SNATs to a link-local address of each family; this cluster
+is IPv4-only (`enable-ipv6: false`).
 
 ### 5. DNS Egress Always Allowed
 
