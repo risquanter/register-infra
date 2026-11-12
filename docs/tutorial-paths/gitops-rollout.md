@@ -192,6 +192,58 @@ Kubernetes Secrets that must exist **before** ArgoCD syncs them.
 > No decryption key is installed in the cluster. ArgoCD never decrypts anything; the
 > operator decrypts locally and applies the resulting Secrets.
 
+**Confirm all four are in place before section 6 hands the cluster to ArgoCD.** Run
+this on returning to a cluster you have not used for a while, and after any session
+that restarted or re-created workloads. It reads only.
+
+```bash
+for s in "infra postgres-credentials" \
+         "infra keycloak-credentials" \
+         "infra spicedb-credentials" \
+         "register spicedb-preshared-key-register"; do
+  set -- $s
+  printf '%-10s %-32s ' "$1" "$2"
+  keys=$(kubectl -n "$1" get secret "$2" -o jsonpath='{.data}' 2>/dev/null \
+         | jq -c keys 2>/dev/null)
+  [ -n "$keys" ] && echo "present $keys" || echo "MISSING"
+done
+```
+
+The namespaces, Secret names and key names all come from the manifests in
+`infra/secrets/` and the chart values that read them; none of them is a value you
+choose. A cluster with the secrets loaded prints:
+
+```
+infra      postgres-credentials             present ["keycloak-db-password","postgres-password"]
+infra      keycloak-credentials             present ["admin-password"]
+infra      spicedb-credentials              present ["datastore-uri","db-password","preshared-key"]
+register   spicedb-preshared-key-register   present ["spicedb-preshared-key"]
+```
+
+**Reading the output.** `present` followed by the full key list is the only passing
+result: the Secret exists and holds every key a chart reads. A shorter key list means
+the Secret exists with a key absent, which breaks the same workloads as a missing
+Secret. `MISSING` means the Secret is not in that namespace at all.
+
+Both failures have the same cause — the Secrets were never applied to this cluster, or
+something removed them. *Symptom if you skip the check:* a workload reading the Secret
+through a `secretKeyRef` never starts and reports `CreateContainerConfigError`, which
+surfaces after ArgoCD has already synced everything else. *Fix:* apply them again with
+[secrets-load.md §6](secrets-load.md#6-apply-the-secrets-to-the-cluster).
+
+`kubectl -n infra get secrets` adds an `AGE` column, which is the sharper signal on a
+cluster you are returning to: an age predating your current session shows the Secret
+was not re-created along the way.
+
+**Why this earns a command of its own.** A Secret is a cluster object, not a pod
+resource. Restarting pods, re-creating deployments and enrolling a namespace in the
+mesh have no path to one; deleting its namespace or the cluster does. So the check
+almost always passes — and it is still worth running, because the failure it catches is
+not a re-run. [THREAT-CATALOG M4](../THREAT-CATALOG.md) records that all four encrypted
+files have a single `age` recipient, so if that key is gone the Secrets cannot be
+produced from git again, and the credentials have to be re-created from scratch, with a
+PostgreSQL re-initialise and a Keycloak re-provision behind it.
+
 ---
 
 ## 4) Connect ArgoCD to the git repository
