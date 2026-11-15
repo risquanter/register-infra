@@ -509,35 +509,10 @@ The claim `realm_access.roles` is an array. `allow.rego` parses the header `x-us
 
 ## 8. File inventory
 
-Modified:
-- `infra/terraform/modules/platform/main.tf`
-- `infra/terraform/modules/platform/variables.tf`
-- `infra/terraform/envs/local/main.tf`
-- `infra/terraform/envs/local/variables.tf`
-- `infra/terraform/envs/hetzner/main.tf`
-- `infra/terraform/envs/hetzner/variables.tf`
-- `infra/terraform/envs/hetzner/cloud-init.yaml`
-- `infra/helm/namespaces/values.yaml`
-- `infra/helm/namespaces/templates/namespaces.yaml`
-- `infra/k8s/network-policy/register.yaml`
-- `infra/k8s/network-policy/infra.yaml`
-- `infra/k8s/network-policy/argocd.yaml`
-- `infra/argocd/apps/mesh-policy.yaml` (renamed to `edge-policy.yaml`)
-- `infra/helm/opa/policies/allow.rego` (only if EGC-D-5 requires it)
-- `mise.toml`
-- `tests/run-regression.sh`
-- `tests/bats/header-security.bats`
-- `tests/bats/opa-authz.bats`
-- `tests/bats/admin-path-deny.bats`
-- `tests/bats/network-isolation.bats`
-- `tests/bats/health-probes.bats`
-- `tests/bats/pod-security.bats`
-- `docs/adr/ADR-INFRA-004.md`
-- `docs/adr/ADR-INFRA-007.md`
-- `docs/adr/ADR-INFRA-009.md`
-- `docs/adr/ADR-INFRA-013.md`
-- `docs/adr/ADR-INFRA-015.md`
-- `docs/adr/ADR-INFRA-002-appendix.md`
+The file inventory is `docs/plans/PLAN-EGC-ENVOY-GATEWAY-CLUSTER-INVENTORY.md`. Only the user writes it, through `.claude/bin/approve-inventory`.
+
+Three entries need a note the inventory cannot carry. `infra/argocd/apps/mesh-policy.yaml` is renamed to `edge-policy.yaml`. `infra/helm/opa/policies/allow.rego` changes only if EGC-D-5 requires it. `docs/adr/ADR-INFRA-004-appendix.md` moves to `docs/archive/`. The six skills under `.claude/skills/` change in phase 0a and are not listed, because they are outside the gated region.
+
 - `.github/skills/infra-adr-constraints/SKILL.md`
 - `.github/skills/infra-working-protocol/SKILL.md` (its review checklist names the tunnel-port rule and the waypoint)
 - `docs/GITOPS-OPERATIONS.md`

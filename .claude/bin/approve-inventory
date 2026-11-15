@@ -136,7 +136,7 @@ while [ "$i" -lt "${#PATHS[@]}" ]; do
   [ -n "$p" ] || { fail "empty path after the 'new:' marker"; continue; }
   case "$p" in
     /*) fail "absolute path (must be repo-relative): $p"; continue ;;
-    *-INVENTORY.md) fail "an inventory file cannot authorize itself: $p"; continue ;;
+    docs/plans/PLAN-*-INVENTORY.md) fail "an inventory file cannot authorize itself: $p"; continue ;;
     .claude/*) fail "the protocol machinery is never authorized for editing: $p"; continue ;;
   esac
   if [ "$n" -eq 1 ]; then
