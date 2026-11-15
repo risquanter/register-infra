@@ -1,37 +1,57 @@
 # ── Conftest policy: ciliumnetworkpolicy.rego ──────────────────────────────────
-# Verifies CiliumNetworkPolicy resources enforce the health probe CIDR
-# restriction pattern: only 169.254.7.127/32 (ztunnel SNAT address) may
-# reach health probe ports.
+# Verifies the shape of the CiliumNetworkPolicies that admit kubelet health
+# probes, and the single exception for world ingress.
 #
-# In Istio ambient mode, ztunnel rewrites kubelet probe source to this
-# well-known link-local address. Any other source CIDR would allow
-# non-probe traffic to reach PERMISSIVE health ports.
+# In Istio ambient mode, ztunnel rewrites a kubelet probe's source to the
+# link-local address 169.254.7.127. A health-check policy admits that address
+# and no other source. A health-check policy that selects every pod in its
+# namespace lists no ports, so a probe on any port of any pod is admitted, and
+# it switches off Cilium's default-deny, so it admits without denying anything
+# (ADR-INFRA-004 §4).
 #
-# Run: conftest test infra/k8s/network-policy/register.yaml -p tests/conftest/policy/
-#      conftest test infra/k8s/network-policy/infra.yaml    -p tests/conftest/policy/
+# Run: conftest test infra/k8s/network-policy/ -p tests/conftest/policy/
 # ──────────────────────────────────────────────────────────────────────────────
 package main
 
 import rego.v1
 
-# CiliumNetworkPolicy health check rules must restrict source to ztunnel SNAT.
+# A health-check policy admits only the probe source address.
 deny contains msg if {
-	input.kind == "CiliumNetworkPolicy"
-	contains(input.metadata.name, "healthcheck")
+	is_healthcheck
 	ingress_rule := input.spec.ingress[_]
 	cidrs := {c | c := ingress_rule.fromCIDR[_]}
 	not "169.254.7.127/32" in cidrs
 	msg := sprintf("CiliumNetworkPolicy '%s' healthcheck does not restrict source to 169.254.7.127/32 (ztunnel SNAT)", [input.metadata.name])
 }
 
-# CiliumNetworkPolicy healthcheck rules must restrict to a single port.
+# A namespace-wide health-check policy lists no ports. A port list makes a
+# probe on an unlisted port fail, and the omission shows only as a crash loop.
 deny contains msg if {
+	is_namespace_healthcheck
+	input.spec.ingress[_].toPorts
+	msg := sprintf("CiliumNetworkPolicy '%s' selects every pod in its namespace and lists ports — it must admit the probe address on every port (ADR-INFRA-004 §4)", [input.metadata.name])
+}
+
+# A namespace-wide health-check policy imposes no default-deny of its own.
+deny contains msg if {
+	is_namespace_healthcheck
+	not admits_without_denying
+	msg := sprintf("CiliumNetworkPolicy '%s' selects every pod in its namespace without enableDefaultDeny false for ingress and egress — it would put the whole namespace under default-deny (ADR-INFRA-004 §4)", [input.metadata.name])
+}
+
+is_healthcheck if {
 	input.kind == "CiliumNetworkPolicy"
 	contains(input.metadata.name, "healthcheck")
-	ingress_rule := input.spec.ingress[_]
-	port_count := count(ingress_rule.toPorts[_].ports)
-	port_count > 1
-	msg := sprintf("CiliumNetworkPolicy '%s' allows multiple ports — each healthcheck should expose exactly one port", [input.metadata.name])
+}
+
+is_namespace_healthcheck if {
+	is_healthcheck
+	input.spec.endpointSelector == {}
+}
+
+admits_without_denying if {
+	input.spec.enableDefaultDeny.ingress == false
+	input.spec.enableDefaultDeny.egress == false
 }
 
 # No CiliumNetworkPolicy may use fromEntities: world — with exactly one
