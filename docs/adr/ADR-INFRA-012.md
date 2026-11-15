@@ -63,6 +63,8 @@ No artifact is adopted at the moment of its release. The following minimum waiti
 
 The clock starts when the release is publicly available, not when we become aware of it. The purpose is to harvest community-reported issues (CVEs, breaking changes, malicious commits) before they reach this repo.
 
+For a new adoption, the new-adoption period counts from the first public release of the minor line being adopted. The pinned patch of that line must also have passed the patch period from its own release. The line's age is what the community has had time to examine. The patch period covers the code a later patch adds to it. Example: a T1 line first released on 2026-05-12 may be adopted from 2026-08-10, and its patch released on 2026-10-26 may be pinned from 2026-11-09.
+
 Exception: a security patch for a confirmed CVE in a currently deployed artifact may bypass the cooldown. The bypass must be documented in the commit message with the CVE identifier.
 
 ### 5. Security Disclosure Requirement (T1 and T2)

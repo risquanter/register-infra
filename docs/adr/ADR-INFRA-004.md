@@ -293,16 +293,17 @@ spec:
 
 ```yaml
 # GOOD: the port stays STRICT mTLS for all pod traffic. ztunnel forwards the
-# kubelet probe under STRICT; a CiliumNetworkPolicy scopes the plaintext-eligible
-# source to the node-local probe SNAT address only (unspoofable at the eBPF layer).
+# kubelet probe under STRICT. One CiliumNetworkPolicy per namespace admits the
+# node-local probe SNAT address to every pod in it, lists no ports, and imposes
+# no default-deny of its own (§4).
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
-metadata: { name: allow-ingress-frontend-healthcheck }
+metadata: { name: allow-ingress-kubelet-healthcheck, namespace: register }
 spec:
-  endpointSelector: { matchLabels: { app.kubernetes.io/name: frontend } }
+  endpointSelector: {}
+  enableDefaultDeny: { ingress: false, egress: false }
   ingress:
     - fromCIDR: [169.254.7.127/32]
-      toPorts: [{ ports: [{ port: "8080", protocol: TCP }] }]
 ```
 
 ---

@@ -410,7 +410,7 @@ resource "helm_release" "envoy_gateway" {
 
 `var.envoy_gateway_version` is added to `variables.tf` of the module and of both environments. `istioctl` leaves `mise.toml`. No new command-line tool is needed, because ArgoCD applies every Envoy Gateway resource from `infra/k8s/`.
 
-**Version.** The chart installs CRDs and ClusterRoles, so it is tier T1 under ADR-INFRA-012 §1. §4 of that record sets 90 days for a new adoption and 14 days for a patch. This plan reads the 90 days from the first release of the minor line and the 14 days from the patch's own release. That reading is the plan's.
+**Version.** The chart installs CRDs and ClusterRoles, so it is tier T1 under ADR-INFRA-012 §1. §4 of that record sets 90 days for a new adoption and 14 days for a patch. §4 counts the 90 days from the first release of the minor line and the 14 days from the patch's own release.
 
 | Line | First release | Latest patch | Review state |
 |---|---|---|---|
@@ -461,7 +461,7 @@ Each phase ends with a fresh local bring-up from Terraform and a green run of th
 | ADR-INFRA-013 | §1 "k3s kube-proxy is kept" and the rejected alternative of kube-proxy replacement are superseded by EGC-D-2. §3's rule selects the proxy pods of EGC-D-1. §2 stands. |
 | ADR-INFRA-015 | Per EGC-D-4: §1 stands, §2 and §3 are retired, and a new section records the accepted residual. |
 | ADR-INFRA-002 appendix | The OPA call comes from Envoy Gateway. The fail-closed and replica rules stand. |
-| ADR-INFRA-012 | The rule stands. The §7 registry gains a row for `envoyproxy/gateway-helm` with the approval record of §3.5 and loses the Istio row. Its toolchain row loses `istioctl`. |
+| ADR-INFRA-012 | The rule stands. §4 states how a new adoption's period is counted, ruled 2026-11-15, and the pin of §3.5 meets it. The §7 registry gains a row for `envoyproxy/gateway-helm` with the approval record of §3.5 and loses the Istio row. Its toolchain row loses `istioctl`. |
 | ADR-INFRA-016 | The rule stands. The scope sentence of §1 and the platform-chart table of §2 name Envoy Gateway in place of Istio. |
 | ADR-INFRA-017 | The rule stands. The tool list in its context loses `istioctl`. |
 | ADR-INFRA-001, 002, 003, 005, 008, 010, 014 | The rules stand. Each has passages that name an Istio resource, the tunnel, or the `mesh-policy` Application, and those passages are reworded: the file path in 001's implementation table, the example policy in 002, the project table in 003, the example manifests in 005, the waypoint context and §5 of 008, the port note in 010, the paths and the Application name in 014. |

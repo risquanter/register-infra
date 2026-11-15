@@ -82,6 +82,7 @@ records the traps that live between them.
 - T2: 30 days new / 7 days patch / 14 days minor / 30 days major
 - T3: 14 days new / 3 days patch / 7 days minor / 14 days major
 - T4: 7 days new / immediate patch
+- A new adoption counts from the first release of the minor line; the pinned patch must also have passed the patch period from its own release.
 - Exception only: CVE patch for a confirmed vulnerability in a deployed artifact — document CVE ID in commit.
 
 ❌ NEVER add a T1/T2 artifact without an approval record comment in the manifest:
