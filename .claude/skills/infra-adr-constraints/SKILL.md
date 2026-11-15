@@ -1,7 +1,7 @@
 ---
 name: infra-adr-constraints
 description: "Agent-efficient distillation of all accepted ADRs for the register-infra project. Load during any planning or implementation phase that introduces new Helm charts, ArgoCD apps, Istio manifests, NetworkPolicies, SOPS secrets, or Kyverno policies. Use for: ADR compliance review, pre-implementation planning, architecture alignment checks, security boundary questions."
-user-invokable: true
+user-invocable: true
 ---
 
 # ADR Constraints Reference — Register Infra

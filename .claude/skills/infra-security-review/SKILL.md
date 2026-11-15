@@ -1,7 +1,7 @@
 ---
 name: infra-security-review
 description: "Security-focused code review for register-infra. Covers identity boundary integrity, authentication/authorization correctness, secret hygiene, network trust segmentation, supply chain integrity (OWASP SCVS, CICD-SEC-3/9), container hardening (Docker-Sec), admission hardening, GitOps blast-radius, CI pipeline integrity (CICD-SEC-1/4/5), fail-closed availability, cryptographic hygiene, IaC hygiene, and configuration drift. Load when reviewing security-sensitive changes or performing a dedicated security audit pass. Complements infra-code-quality-review — run both together for pre-commit review."
-user-invokable: true
+user-invocable: true
 argument-hint: "files or diff to review (attach changed files, or describe the scope)"
 ---
 

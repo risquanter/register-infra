@@ -1,7 +1,7 @@
 ---
 name: infra-dev
 description: "Dev workflow for the register-infra project. Use for: kubectl cluster inspection, helm lint/template/upgrade, ArgoCD sync and diff, SOPS encrypt/decrypt, bats/conftest test invocation, k3d cluster management, zed SpiceDB CLI, post-sleep recovery, image build/push to the k3d registry, and common operational one-liners."
-user-invokable: false
+user-invocable: false
 ---
 
 # Register Infra Dev Workflow
@@ -191,6 +191,44 @@ export KEYCLOAK_TOKEN=$(curl -s -X POST \
   -d "grant_type=password&client_id=register-api&username=<user>&password=<pass>" \
   | jq -r .access_token)
 ```
+
+---
+
+## Closing a plan
+
+A plan is closed when every item in it has landed green and its status line
+says so. Closing it has two mechanical parts, and the agent presents both as
+one block after the landing commit block, with the plan's name filled in. The
+user runs it; the agent never touches the token or moves a plan.
+
+**The token line goes first.** The approval token holds one approved plan per
+line, and the gate reads every line on every gated edit. A line naming a plan
+whose file has moved makes the gate deny every gated edit, so the line is
+deleted before the file is moved.
+
+**The plan and its inventory move together.** Implemented plans live in
+`docs/archive/plans/` under a `DONE-` prefix, and the inventory moves with the
+same prefix so the two stay paired by name. `git mv` keeps the history and
+stages the move. A superseded plan that was never implemented carries the
+`ARCHIVE-` prefix instead.
+
+```bash
+P=PLAN-<NAME>; sed -i "\#^docs/plans/$P.md\$#d" .claude/protocol/approved && git mv docs/plans/$P.md docs/archive/plans/DONE-$P.md && git mv docs/plans/$P-INVENTORY.md docs/archive/plans/DONE-$P-INVENTORY.md && echo "--- token now approves ---" && cat .claude/protocol/approved && echo "--- files still naming the old path ---" && grep -rln "docs/plans/$P" docs README.md CLAUDE.md .claude/skills
+```
+
+The last command lists every document that still names the plan at its old
+path. Those references are repointed at `docs/archive/plans/DONE-$P.md` in the
+same pass, and the agent lists each file it changed. The move and the
+repointed references land as their own commit, so the landing commit's diff
+stays the change itself:
+
+```bash
+git add <each repointed file>
+git commit -S -m "plan: PLAN-<NAME> implemented, archived as DONE-PLAN-<NAME>"
+```
+
+A plan with no inventory, which is one that never reached implementation,
+drops the second `git mv`.
 
 ---
 

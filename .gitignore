@@ -15,6 +15,15 @@ infra/secrets/*.yaml
 !infra/secrets/*.enc.yaml
 !infra/secrets/.gitkeep
 
+# The working-protocol approval state, and the only part of the enforcement
+# that stays local. It is per-session authorization rather than configuration:
+# `approved` names the plans currently authorized, `pending` is the block the
+# user is about to apply, and the two override files are one-shot by design and
+# deleted as they are consumed. Committing any of them would turn a decision
+# taken once into a standing permission, shared with every clone. The gate, its
+# wiring and the approval script are tracked.
+.claude/protocol/
+
 # OS / editor noise
 .DS_Store
 *.swp

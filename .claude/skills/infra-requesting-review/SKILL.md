@@ -1,7 +1,7 @@
 ---
 name: infra-requesting-review
 description: Use when completing infra tasks, implementing Helm charts, NetworkPolicies, ArgoCD apps, or security manifests before committing. Runs the infra-code-quality-review skill on the diff.
-user-invokable: true
+user-invocable: true
 ---
 
 # Requesting Code Review — Register Infra

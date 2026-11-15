@@ -1,7 +1,7 @@
 ---
 name: infra-working-protocol
 description: "Governance protocol for the register-infra project. Load for: Decision Protocol questions, Mandatory Review Halt reminders, Blocked/Failing State handling, ADR compliance process, phase completion criteria. Use when: unsure whether to stop and ask, executing a plan, reviewing a diff before commit, or handling any ArgoCD sync failure, bats failure, or design tension."
-user-invokable: false
+user-invocable: false
 ---
 
 # Working Protocol — Register Infra

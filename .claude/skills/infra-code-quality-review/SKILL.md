@@ -1,7 +1,7 @@
 ---
 name: infra-code-quality-review
 description: "Functional-correctness and maintainability review for register-infra: Helm charts, ArgoCD apps, Istio manifests, Kyverno policies, NetworkPolicies, OPA Rego, conftest policies, Terraform. Checks that what should work, works. Load when performing a pre-commit review, reviewing a diff, or auditing completed implementation work. Trust-boundary and attack-surface checks are owned by infra-security-review."
-user-invokable: true
+user-invocable: true
 argument-hint: "files or diff to review (attach changed files, or describe the scope)"
 ---
 
