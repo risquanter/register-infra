@@ -5,13 +5,23 @@ This appendix provides the full technical analysis behind Decision §4 in
 as a future improvement while maintaining co-location in the `register` namespace
 for now.
 
+> **What holds without the mesh (ADR-INFRA-018).** The OPA call comes from the Envoy
+> Gateway proxy pods in `register`, over gRPC on port 9191. Cilium sees that port: the
+> NetworkPolicy `allow-ingress-opa-from-gateway` admits OPA ingress from the proxy pods
+> only, so a compromised frontend, register or irmin pod is dropped at L3/L4 inside the
+> namespace. The fail-closed rule (`failOpen: false`) and the ≥2 replicas + PDB rule of
+> ADR-INFRA-002 stand. Sections 2–6 below analyse the Istio ambient topology, where the
+> tunnel hid OPA's port from Cilium; their conclusions about Cilium enforcement inside
+> `register` no longer apply. Section 5, that OPA compromise is catastrophic wherever OPA
+> runs, still holds.
+
 ---
 
 ## 1. Why OPA Namespace Placement Matters
 
-OPA is the authorization decision point. The Envoy waypoint proxy calls OPA via
+OPA is the authorization decision point. The Envoy Gateway proxy calls OPA via
 ext_authz on every HTTP request. OPA evaluates Rego policies and returns
-allow/deny. With `failure_mode_deny: true`, OPA unavailability means all requests
+allow/deny. With `failOpen: false`, OPA unavailability means all requests
 receive 403 — total service outage.
 
 This makes OPA a high-value target. If an attacker compromises OPA, they can:

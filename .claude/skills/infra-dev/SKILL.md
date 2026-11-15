@@ -28,17 +28,16 @@ kubectl top pods -n infra
 
 ## Post-Sleep Recovery
 
-Run this after laptop suspend if pods are in CrashLoopBackOff or the waypoint is unhealthy:
+Run this after laptop suspend if pods are in CrashLoopBackOff or the edge proxy is unhealthy:
 
 ```bash
 ./scripts/post-sleep-recover.sh
 ```
 
-Check waypoint health after recovery:
+Check the edge proxy after recovery:
 
 ```bash
-kubectl -n register get pods -l gateway.istio.io/managed=istio.io-mesh-controller
-kubectl -n register rollout status deployment/waypoint 2>/dev/null || true
+kubectl -n register get pods -l gateway.envoyproxy.io/owning-gateway-name=register-ingress
 ```
 
 ---
@@ -153,7 +152,10 @@ opa eval -d infra/helm/opa/policies/allow.rego \
 conftest test infra/k8s/ --policy tests/conftest/
 
 # Run against a specific directory
-conftest test infra/k8s/istio/ --policy tests/conftest/
+conftest test infra/k8s/gateway/ --policy tests/conftest/
+
+# Checks that need every edge manifest at once (one SecurityPolicy per route)
+conftest test --combine --namespace combined -p tests/conftest/policy/combined infra/k8s/gateway/
 
 # Run against rendered Helm output
 helm template opa infra/helm/opa | conftest test - --policy tests/conftest/
@@ -173,7 +175,7 @@ bats tests/bats/
 # Run a single suite
 bats tests/bats/header-security.bats
 bats tests/bats/opa-authz.bats
-bats tests/bats/mtls-enforcement.bats
+bats tests/bats/encryption.bats
 
 # Run with TAP output
 bats --tap tests/bats/
@@ -182,7 +184,8 @@ bats --tap tests/bats/
 ./tests/run-regression.sh
 ```
 
-Prerequisites: running cluster, waypoint healthy, Keycloak reachable.
+Prerequisites: running cluster, Gateway `register-ingress` Programmed, Keycloak reachable.
+Suites reach the edge at `INGRESS=https://localhost:8443` (the k3d mapping of port 443).
 Set `KEYCLOAK_TOKEN` env var for JWT-dependent tests:
 
 ```bash
@@ -267,17 +270,17 @@ zed permission check \
 ## Common Debugging One-Liners
 
 ```bash
-# Check Istio ambient enrollment status
+# Namespace labels (Pod Security levels)
 kubectl get namespace register -o jsonpath='{.metadata.labels}' | jq
 
-# Check ztunnel logs (ambient mTLS decisions)
-kubectl -n istio-system logs -l app=ztunnel --tail=50 -f
+# Edge proxy access logs (one line per request, with the response code)
+kubectl -n register logs -l gateway.envoyproxy.io/owning-gateway-name=register-ingress --tail=50 -f
 
-# Check waypoint proxy logs (L7 policy decisions)
-kubectl -n register logs -l gateway.istio.io/managed=istio.io-mesh-controller --tail=50 -f
-
-# OPA decision logs
+# OPA decision logs (input.attributes.request.http.headers shows what the proxy forwarded)
 kubectl -n register logs -l app.kubernetes.io/name=opa --tail=50 -f
+
+# Cilium drops (a rule that should admit a flow and does not)
+kubectl -n kube-system exec ds/cilium -- cilium-dbg monitor --type drop
 
 # ArgoCD sync full details
 kubectl -n argocd describe application <app-name>
@@ -294,25 +297,24 @@ kubectl -n argocd   port-forward svc/argocd-server 8443:443 &
 
 ---
 
-## Istio / Ambient Diagnostics
+## Envoy Gateway and Cilium Diagnostics
 
 ```bash
-# Check PeerAuthentication
-kubectl get peerauthentication -A
+# Gateway and routes — Programmed / Accepted conditions
+kubectl -n register get gateway,httproute
 
-# Check AuthorizationPolicy
-kubectl get authorizationpolicy -n register
+# SecurityPolicies — read .status.ancestors[].conditions: every one Accepted, none Conflicted
+kubectl -n register get securitypolicy -o yaml
 
-# Check RequestAuthentication
-kubectl get requestauthentication -n register
+# ClientTrafficPolicy and EnvoyProxy
+kubectl -n register get clienttrafficpolicy,envoyproxy
 
-# Verify waypoint is enrolled as Gateway
-kubectl -n register get gateway
+# The controller
+kubectl -n envoy-gateway-system get pods,svc
 
-# Istio config dump (debug filter chain order on waypoint)
-kubectl -n register exec -it \
-  $(kubectl -n register get pod -l gateway.istio.io/managed=istio.io-mesh-controller -o name | head -1) \
-  -- pilot-agent request GET config_dump | jq '.configs[].dynamic_listeners'
+# Cilium datapath and encryption
+cilium status
+kubectl -n kube-system exec ds/cilium -- cilium-dbg encrypt status
 
 # Check NetworkPolicy
 kubectl get networkpolicy -n register

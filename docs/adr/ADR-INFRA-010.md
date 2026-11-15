@@ -54,11 +54,11 @@ with a PDB (`minAvailable: 1`) in the chart's templates.
 SpiceDB accepts connections from the register application pod and connects to PostgreSQL within infra. All other traffic is blocked by the default-deny policy in infra.
 
 Two ports serve different consumers:
-- **8080** (HTTP, gRPC-gateway REST API): used by `AuthorizationServiceSpiceDB` in the register app. `SpiceDbConfig.url` uses `SafeUrl` — HTTP in-cluster; the mesh encrypts the hop via HBONE, so TLS at the application layer is not required. Kubelet health probes (`GET /healthz`, source-NATed to `169.254.7.127` by ztunnel) also land on this port under a dedicated CiliumNetworkPolicy (ADR-INFRA-004 §4).
+- **8080** (HTTP, gRPC-gateway REST API): used by `AuthorizationServiceSpiceDB` in the register app. `SpiceDbConfig.url` uses `SafeUrl` — plain HTTP in-cluster; Cilium WireGuard encrypts the hop between nodes, not between two pods on one node (ADR-INFRA-018 §5). Kubelet health probes (`GET /healthz`) also land on this port, from the node.
 - **50051** (native gRPC): reserved for the `zed` CLI in the ARC runner (`zed schema write`, ADR-INFRA-011). The runner namespace is not deployed; the corresponding ingress rule is a commented stub in `infra/k8s/network-policy/infra.yaml`.
 
 ```yaml
-# register app pod → spicedb:8080 (HTTP gRPC-gateway; HBONE encrypts the hop)
+# register app pod → spicedb:8080 (HTTP gRPC-gateway)
 - from:
     - namespaceSelector:
         matchLabels:

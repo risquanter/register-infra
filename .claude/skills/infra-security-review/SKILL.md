@@ -51,24 +51,34 @@ deviation silently breaks the entire identity model.*
 *OWASP OT10 2021 A07 (Identification and Authentication Failures)*
 
 - **Is the strip-before-inject ordering preserved?**
-  The filter that removes inbound identity headers (`x-user-id`, `x-user-email`,
-  `x-user-roles`) MUST execute at the `HttpConnectionManager` level, before the
-  JWT validation filter. Stripping at the router level runs after JWT injection —
-  an attacker can forge those headers and they will survive stripping.
+  The removal of inbound identity headers (`x-user-id`, `x-user-email`,
+  `x-user-roles`) MUST happen before a route is chosen, so before the JWT
+  filter writes them. A route-level `RequestHeaderModifier` is not known to run
+  that early — an attacker's forged header could survive it.
 
   ```yaml
-  # CORRECT: operates at HCM level (before jwt_authn)
-  applyTo: HTTP_FILTER
-  match:
-    context: SIDECAR_INBOUND
-    listener:
-      filterChain:
-        filter:
-          name: envoy.filters.network.http_connection_manager
+  # CORRECT: ClientTrafficPolicy on the Gateway, acting before routing
+  kind: ClientTrafficPolicy
+  spec:
+    targetRefs: [{ kind: Gateway, name: register-ingress }]
+    headers:
+      earlyRequestHeaders:
+        remove: [x-user-id, x-user-email, x-user-roles]
   ```
 
-  → **MUST-FIX** if the filter applies at `VIRTUAL_HOST`, `HTTP_ROUTE`, or any
-  point after `envoy.filters.http.jwt_authn` in the filter chain.
+  → **MUST-FIX** if the removal is on an `HTTPRoute`, or if no
+  `ClientTrafficPolicy` targets the Gateway.
+
+- **Does OPA run after the token is validated?**
+  Envoy Gateway's default order runs `ext_authz` before `jwt_authn`. OPA then
+  sees no `x-user-roles`. The Gateway must reference an `EnvoyProxy` whose
+  `filterOrder` places `envoy.filters.http.ext_authz` after
+  `envoy.filters.http.rbac`. → **MUST-FIX** if absent.
+
+- **Is every route covered by exactly one `SecurityPolicy`?**
+  A second policy on the same route is marked `Conflicted` and has no effect —
+  if it is the one carrying `extAuth` or `jwt`, that check silently never runs.
+  → **MUST-FIX** if any route has zero or two or more.
 
 - **Are ALL inbound identity header names covered by the strip rule?**
   A partial strip (e.g. removing `x-user-id` but not `x-user-roles`) allows an
@@ -89,10 +99,13 @@ deviation silently breaks the entire identity model.*
   A misconfigured issuer URL (e.g. localhost instead of the internal service
   address) causes validation to silently fail open if the library defaults to
   `allow_missing_or_failed`. Verify:
-  - JWKS endpoint is the internal issuer URL (no external DNS in a mesh cluster)
-  - `forwardOriginalToken: false` (do not forward raw bearer to upstream — it
-    has no use there and leaks credentials to application logs)
-  → **MUST-FIX** if issuer URL is wrong or `forwardOriginalToken: true`.
+  - `remoteJWKS.uri` is the internal issuer URL (`keycloak.infra.svc.cluster.local`)
+  - every provider sets `audiences`
+  - the raw bearer is not forwarded upstream — it has no use there and leaks
+    credentials to application logs (no `authorization` header among the
+    headers OPA's decision log shows the proxy forwarding)
+  → **MUST-FIX** if the issuer URL is wrong, `audiences` is empty, or the raw
+  token reaches the application.
 
 ---
 
@@ -102,13 +115,14 @@ deviation silently breaks the entire identity model.*
 
 - **Fail-closed posture: is the authorization decision path fail-closed?**
   The policy evaluator must be configured to deny by default when unreachable —
-  not to permit. A `failure_mode` of `allow` or `pass` at the ext_authz filter
-  means any network disruption to the policy engine grants every request.
-  → **MUST-FIX** if `failure_mode` is permissive.
+  not to permit. `failOpen: true`, or an absent `failOpen`, on a `SecurityPolicy`
+  `extAuth` means any network disruption to the policy engine may grant every
+  request. → **MUST-FIX** if `failOpen` is not explicitly `false`.
 
   ```yaml
   # CORRECT
-  failure_mode_deny: true  # OPA unreachable → 403, not 200
+  extAuth:
+    failOpen: false  # OPA unreachable → 403, not 200
   ```
 
 - **Are deny conditions integrated into the allow decision, not standalone?**
@@ -129,20 +143,25 @@ deviation silently breaks the entire identity model.*
   ```
   → **MUST-FIX** if a standalone `deny` rule appears outside of test files.
 
-- **Does every AuthorizationPolicy with HTTP rules target the waypoint —
-  `targetRef: { kind: Gateway, name: waypoint }` — never `selector: {}`?**
-  In ambient mode the ztunnel silently drops all HTTP rules on pod-selector
-  policies, degrading the policy to L4 default-deny. The manifest looks valid;
-  the L7 authorization intent is simply never enforced.
-  → **MUST-FIX** if an AuthorizationPolicy with HTTP rules uses a pod selector
-  instead of a waypoint `targetRef`.
+- **Does every `SecurityPolicy` target exactly one `HTTPRoute` — never the
+  Gateway?**
+  A policy on the Gateway applies to every route at once, including the public
+  one, and collides with the per-route policies. A policy with two targets
+  splits one route's checks across two policies' lifetimes.
+  → **MUST-FIX** if a policy targets a Gateway or more than one route.
 
-- **Does any new DENY policy match the infra-injected identity headers
+- **Are the path classes exact?**
+  `register-public` matches only `/w/` (prefix), `/workspaces` and `/health`
+  (exact). `register-admin` matches `/admin` exact *and* `/admin/` prefix — a
+  prefix of `/admin/` alone does not match the request `/admin`, which then
+  falls through to the token-only route. → **MUST-FIX** if either deviates.
+
+- **Does any new Deny rule match the infra-injected identity headers
   (`x-user-id`, `x-user-email`, `x-user-roles`)?**
   These headers are legitimately present on authenticated requests — jwt_authn
-  injects them after stripping. A DENY rule matching them blocks all
+  injects them after stripping. A Deny rule matching them blocks all
   authenticated traffic (C1 regression).
-  → **MUST-FIX** if a DENY policy references an infra-injected header.
+  → **MUST-FIX** if a Deny rule references an infra-injected header.
 
 - **Are role name strings consistent across the identity chain?**
   Role names flow through: identity provider realm configuration → JWT `roles`
@@ -169,23 +188,23 @@ deviation silently breaks the entire identity model.*
   ```
   → **MUST-FIX** if string-based parsing is used for JSON-typed claim values.
 
-- **Does every new ALLOW policy have an explicit principal or path constraint?**
-  An ALLOW authorization policy with no `from` (requestPrincipal) and no `to`
-  (path/method) is a no-op at the L7 proxy — the default-deny policy still
-  applies, but the intent is invisible and confusing. More dangerously, a
-  wildcard ALLOW at the wrong targeting level (pod selector instead of waypoint)
-  may bypass L7 enforcement entirely.
-  → **MUST-FIX** if an ALLOW policy has neither `from` nor `to` constraints.
+- **Does every `authorization` block set `defaultAction: Deny`, and does every
+  `Allow` rule name a `jwt` principal?**
+  An Allow rule with no token principal admits anonymous callers on a route
+  meant to require a token.
+  → **MUST-FIX** if `defaultAction` is not `Deny`, or an Allow rule has no
+  `principal.jwt`.
 
 - **For capability-URL (credential-in-URL) paths: is the JWT requirement
-  explicitly exempted AND is the exemption the minimum scope necessary?**
+  exempted only there?**
   Routes where the URL itself is the credential must not require a JWT (the
-  bearer has the URL, not an account). But the exemption scope must be the
-  smallest prefix that matches only those routes — an over-broad exemption
-  creates an unauthenticated surface.
-  → **MUST-FIX** if the exemption path is broader than the capability-URL
-  prefix; **SHOULD-FIX** if there is no test covering the boundary between
-  the exempted and non-exempted paths.
+  bearer has the URL, not an account). `jwt.optional: true` belongs only on
+  `register-public`, and that route's matches must be the smallest set that
+  covers those paths — an over-broad match creates an unauthenticated surface.
+  `jwt.optional` admits a missing token, never an invalid one.
+  → **MUST-FIX** if `jwt.optional` appears on another route or the public
+  matches are broader; **SHOULD-FIX** if there is no test covering the
+  boundary between the exempted and non-exempted paths.
 
 ---
 
@@ -225,23 +244,24 @@ deviation silently breaks the entire identity model.*
   ```
   → **SHOULD-FIX** if namespace-only selector is used for cross-namespace flows.
 
-- **Is mTLS (mutual authentication) enforced in STRICT mode on all namespaces
-  that carry sensitive data?**
-  A `PERMISSIVE` PeerAuthentication at the namespace level means any pod — even
-  one without a mesh identity — can send traffic to mesh pods without mTLS.
-  Port-level permissive exceptions must be documented with their justification
-  (health probe workaround) and restricted to the minimum set of ports.
-  → **MUST-FIX** if namespace-wide PERMISSIVE is present; **SHOULD-FIX** if a
-  port exception lacks a justification comment and a corresponding network
-  policy restricting access to the health-probe source address.
+- **Is pod-to-pod reachability scoped to source pod, destination pod and the
+  destination's container port?**
+  A rule that admits a namespace, or a whole pod without a port, lets a
+  compromised pod reach every port of its target — management and diagnostic
+  ports included. No tunnel hides the port, so the rule can name it.
+  → **SHOULD-FIX** if a rule inside a namespace omits the port or the source
+  pod selector.
 
-  Repo-specific: every `portLevelMtls: PERMISSIVE` port must be in the
-  `allowed_permissive_ports` set in `tests/conftest/policy/peerauthentication.rego`
-  (conftest fails otherwise), and must have a matching CiliumNetworkPolicy
-  restricting that port to the ztunnel SNAT address `169.254.7.127/32`. The
-  justification comment should state the three-layer defense (ztunnel SNAT /
-  CiliumNP / no external Service). → **MUST-FIX** if the conftest entry or the
-  CiliumNP is missing.
+- **Is the one `world` rule scoped to the proxy pods and their HTTPS container
+  port?** Repo-specific: `allow-ingress-gateway-from-world` selects
+  `gateway.envoyproxy.io/owning-gateway-name: register-ingress` and admits
+  port 10443 only (`tests/conftest/policy/ciliumnetworkpolicy.rego` fails
+  otherwise). → **MUST-FIX** if any other policy admits `world`.
+
+- **Is traffic between nodes encrypted?**
+  Cilium WireGuard (`encryption.type: wireguard`) encrypts pod traffic between
+  nodes. It does not encrypt two pods on one node. → **MUST-FIX** if the
+  Cilium release turns encryption off.
 
 - **Is network reachability to management or diagnostic ports restricted to
   the cluster's internal network?**
@@ -536,7 +556,7 @@ deviation silently breaks the entire identity model.*
   A project destination that includes `kube-system` or `*` allows the
   corresponding Applications to deploy resources into system namespaces,
   potentially overwriting cluster-critical components.
-  → **MUST-FIX** if `kube-system`, `istio-system`, or a wildcard namespace is
+  → **MUST-FIX** if `kube-system`, `envoy-gateway-system`, or a wildcard namespace is
   in the destination list of a project that does not have explicit justification.
 
 - **Is `syncOptions: [Replace=true]` present anywhere?**
@@ -549,7 +569,7 @@ deviation silently breaks the entire identity model.*
 - **Is automated self-heal enabled on Applications that manage security
   policy resources?**
   Without `selfHeal: true`, a manually applied `kubectl edit` to a security
-  policy (NetworkPolicy, AuthorizationPolicy, PeerAuthentication) persists
+  policy (NetworkPolicy, SecurityPolicy, ClientTrafficPolicy) persists
   indefinitely until the next manual sync. Self-heal is the GitOps enforcement
   mechanism that prevents configuration drift from weakening the security
   posture.
@@ -579,16 +599,16 @@ deviation silently breaks the entire identity model.*
 
 - **Is the fail-closed consequence documented in the resource that sets the
   fail-closed mode?**
-  A future operator seeing `failure_mode_deny: true` or `failurePolicy: Fail`
+  A future operator seeing `failOpen: false` or `failurePolicy: Fail`
   must immediately understand what breaks if the component is unavailable.
   The comment prevents well-intentioned "fixes" (switching to fail-open) during
   an incident.
 
   ```yaml
-  # failure_mode_deny: true — OPA unreachable → 403 on ALL requests.
+  # failOpen: false — OPA unreachable → 403 on ALL requests.
   # Consequence: OPA must have ≥2 replicas + PDB (ADR-INFRA-002).
-  # Do NOT change to false — it converts a security control into a bypass.
-  failure_mode_deny: true
+  # Do NOT change to true — it converts a security control into a bypass.
+  failOpen: false
   ```
   → **MUST-FIX** if the consequence comment is absent.
 
@@ -600,15 +620,15 @@ deviation silently breaks the entire identity model.*
 
 - **Are TLS connections to sensitive services (databases, identity providers,
   authorization stores) using TLS with certificate verification — or
-  explicitly documented as relying on transport-layer encryption from the
-  mesh?**
+  explicitly documented as relying on network-layer encryption?**
   Application-level TLS with `sslmode=disable` or `verify=false` creates an
-  implicit dependency: if the mesh is misconfigured or removed, traffic
-  transits in plaintext. Every such setting must have an explicit comment
-  stating the mesh dependency and the consequence of mesh removal.
-  → **MUST-FIX** if plaintext connection settings exist without a comment
-  documenting the mesh-layer substitute; **NOTE** with documented mesh
-  dependency is acceptable but should be tracked for hardening.
+  implicit dependency: Cilium WireGuard encrypts only between nodes, so two
+  pods on one node exchange plaintext, and a change of network layer removes
+  the encryption with no error. Every such setting must have an explicit
+  comment stating what encrypts the hop and where it does not.
+  → **MUST-FIX** if plaintext connection settings exist without that comment;
+  **NOTE** with the comment present is acceptable but should be tracked for
+  hardening.
 
 - **Are JWT algorithms explicitly configured to reject `none` and weak
   algorithms (HS256 with a shared secret)?**
@@ -728,7 +748,7 @@ deviation silently breaks the entire identity model.*
 
 - **Is the security posture of new components verifiable by the existing
   test suite?**
-  A new NetworkPolicy rule, AuthorizationPolicy, or OPA branch that has no
+  A new NetworkPolicy rule, SecurityPolicy, or OPA branch that has no
   test covering the allow/deny boundary is operationally invisible — it may
   silently fail for months before anyone notices.
   Base test-existence checks are owned by `infra-code-quality-review` Pass 7;

@@ -32,7 +32,7 @@ infra/helm/<workload>/
     ...
 ```
 
-**Scope — every chart, whichever tool installs it.** This policy governs every Helm chart rendered into the cluster, regardless of the installer: an ArgoCD Application syncing a workload, or the Terraform Helm provider installing the bootstrap platform layer (`infra/terraform/modules/platform/`). Workloads default to a local chart as above. The bootstrap platform layer — Cilium, Istio, cert-manager, ArgoCD itself, and ArgoCD Image Updater — is installed by Terraform from official vendor charts under the §2 exception: they are published by the software's own project, carry CRD/DaemonSet/controller trees too large to reproduce locally, and are pinned by exact chart version in `infra/terraform/modules/platform/variables.tf`. Each is recorded in the approved-upstream registry (ADR-INFRA-012 §7).
+**Scope — every chart, whichever tool installs it.** This policy governs every Helm chart rendered into the cluster, regardless of the installer: an ArgoCD Application syncing a workload, or the Terraform Helm provider installing the bootstrap platform layer (`infra/terraform/modules/platform/`). Workloads default to a local chart as above. The bootstrap platform layer — Cilium, Envoy Gateway, cert-manager, ArgoCD itself, and ArgoCD Image Updater — is installed by Terraform from official vendor charts under the §2 exception: they are published by the software's own project, carry CRD/DaemonSet/controller trees too large to reproduce locally, and are pinned by exact chart version in the Terraform `variables.tf` files. Each is recorded in the approved-upstream registry (ADR-INFRA-012 §7).
 
 ### 2. Official Vendor Chart as Named Exception
 
@@ -58,7 +58,7 @@ Terraform-installed platform charts (bootstrap layer):
 | Chart | Vendor repo | Rationale |
 |---|---|---|
 | `cilium/cilium` | `https://helm.cilium.io` | Official Cilium project chart; eBPF DaemonSet + CRDs + operator make local replication impractical |
-| `istio` (base·cni·ztunnel·istiod) | `https://istio-release.storage.googleapis.com/charts` | Official Istio project charts; four coordinated releases installed in order, large CRD set |
+| `envoyproxy/gateway-helm` | `oci://docker.io/envoyproxy` | Official Envoy Gateway project chart; controller with the Gateway API and Envoy Gateway CRDs and cluster RBAC |
 | `jetstack/cert-manager` | `https://charts.jetstack.io` | Jetstack maintains cert-manager; CRD-heavy controller, chart also installs the CRDs |
 | `argoproj/argo-cd` | `https://argoproj.github.io/argo-helm` | Argo project's official chart; installs the GitOps controller itself, before any ArgoCD Application exists |
 | `argoproj/argocd-image-updater` | `https://argoproj.github.io/argo-helm` | Argo project's official chart; companion controller to argo-cd |

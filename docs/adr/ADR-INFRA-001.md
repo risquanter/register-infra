@@ -44,7 +44,7 @@ This makes the coupling explicit and greppable. A CI check can verify the annota
 
 ### 3. Prefer Helm Charts Over Raw Manifests
 
-When a set of raw manifests grows to include Deployment + Service + ConfigMap (i.e., an application), convert to a Helm chart. Raw manifests are appropriate for singleton policy resources (EnvoyFilter, AuthorizationPolicy, NetworkPolicy) that don't need templating.
+When a set of raw manifests grows to include Deployment + Service + ConfigMap (i.e., an application), convert to a Helm chart. Raw manifests are appropriate for singleton policy resources (SecurityPolicy, ClientTrafficPolicy, NetworkPolicy) that don't need templating.
 
 ---
 
@@ -73,7 +73,7 @@ data:
 
 ```yaml
 # BAD: issuer URL hardcoded in both files independently
-# request-authentication.yaml
+# infra/k8s/gateway/httproute-authenticated.yaml (SecurityPolicy jwt provider)
 issuer: "http://keycloak.infra.svc.cluster.local/realms/register"
 
 # infra/helm/keycloak/values.yaml
@@ -94,7 +94,7 @@ metadata:
 | Location | Pattern |
 |----------|---------|
 | `infra/helm/opa/templates/configmap.yaml` | `Files.Get` from `policies/allow.rego` |
-| `infra/k8s/istio/request-authentication.yaml` | `issuer-sync` annotation cross-referencing `infra/helm/keycloak/values.yaml` (`hostname`) |
+| `infra/k8s/gateway/httproute-public.yaml`, `httproute-authenticated.yaml` | `issuer-sync` annotation on each SecurityPolicy, cross-referencing `infra/helm/keycloak/values.yaml` (`hostname`) |
 | `infra/helm/opa/policies/allow.rego` | Single canonical Rego source — no ConfigMap duplication |
 
 ---

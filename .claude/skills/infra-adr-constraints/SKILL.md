@@ -1,6 +1,6 @@
 ---
 name: infra-adr-constraints
-description: "Agent-efficient distillation of all accepted ADRs for the register-infra project. Load during any planning or implementation phase that introduces new Helm charts, ArgoCD apps, Istio manifests, NetworkPolicies, SOPS secrets, or Kyverno policies. Use for: ADR compliance review, pre-implementation planning, architecture alignment checks, security boundary questions."
+description: "Agent-efficient distillation of all accepted ADRs for the register-infra project. Load during any planning or implementation phase that introduces new Helm charts, ArgoCD apps, Gateway API or Envoy Gateway manifests, NetworkPolicies, SOPS secrets, or Kyverno policies. Use for: ADR compliance review, pre-implementation planning, architecture alignment checks, security boundary questions."
 user-invocable: true
 ---
 
@@ -19,10 +19,14 @@ records the traps that live between them.
 | Concern | Owner | Never in |
 |---|---|---|
 | Policy source of truth | `infra/helm/<chart>/policies/*.rego` loaded via `Files.Get` | ConfigMap inline YAML |
-| JWT validation | Istio waypoint (`RequestAuthentication` + JWKS) | Application code |
-| Identity header injection | `RequestAuthentication.outputClaimToHeaders` | Application code |
-| Identity header stripping | `EnvoyFilter` (HttpConnectionManager, step 1 in chain) | `AuthorizationPolicy` DENY rule |
-| Coarse authorization gate | OPA ext_authz (`allow.rego`) | Application service layer |
+| JWT validation | Envoy Gateway proxy (`SecurityPolicy` `jwt` + remote JWKS) | Application code |
+| Identity header injection | `SecurityPolicy` `jwt.providers[].claimToHeaders` | Application code |
+| Identity header stripping | `ClientTrafficPolicy` `earlyRequestHeaders.remove` on the Gateway (before routing) | `HTTPRoute` `RequestHeaderModifier`; a `SecurityPolicy` Deny rule |
+| Path classes (public / denied / token required) | One `HTTPRoute` per class, each with exactly one `SecurityPolicy` | A second `SecurityPolicy` on the same route |
+| Filter order (ext_authz after rbac) | `EnvoyProxy` `filterOrder`, referenced from the Gateway | Envoy Gateway's default order |
+| Coarse authorization gate | OPA ext_authz (`allow.rego`), called from the `SecurityPolicy` `extAuth` | Application service layer |
+| Pod-to-pod reachability | Cilium-enforced NetworkPolicy on the container port | A tunnel port rule |
+| Node-to-node encryption | Cilium WireGuard | Application code alone |
 | Fine-grained authorization | SpiceDB via app `AuthorizationService.check()` | OPA policy |
 | SpiceDB tuple writes | `zed` CLI / K.6 provisioning job | Application runtime |
 | Credential delivery | SOPS-encrypted Secret, per namespace | Plain Secret, env inline value |
@@ -39,19 +43,22 @@ records the traps that live between them.
 | Pattern | Where | ADR |
 |---|---|---|
 | `Files.Get "policies/allow.rego"` in ConfigMap template | Any chart that mounts a policy file | ADR-INFRA-001 §1 |
-| `register-infra/issuer-sync` annotation on raw manifests that cross-reference Helm values | `request-authentication.yaml` and any new cross-file coupling | ADR-INFRA-001 §2 |
-| `replicaCount: 2` + `PodDisruptionBudget minAvailable: 1` | Any component with `failure_mode_deny: true` or fail-closed semantics | ADR-INFRA-002 |
-| `targetRef: { kind: Gateway, name: waypoint }` on AuthorizationPolicy | All HTTP-level ALLOW/DENY policies in ambient mode | ADR-INFRA-004 §3 |
-| Default-deny-all + HBONE port 15008 open intra-namespace | Every new ambient-enrolled namespace | ADR-INFRA-004 §2 |
+| `register-infra/issuer-sync` annotation on raw manifests that cross-reference Helm values | Every `SecurityPolicy` with a `jwt` provider, and any new cross-file coupling | ADR-INFRA-001 §2 |
+| `replicaCount: 2` + `PodDisruptionBudget minAvailable: 1` | Any component with `failOpen: false` or fail-closed semantics | ADR-INFRA-002 |
+| One `SecurityPolicy` per `HTTPRoute`, holding `jwt`, `authorization` and `extAuth` together | Every route on `register-ingress` | ADR-INFRA-018 §1 |
+| `ClientTrafficPolicy` removing `x-user-id`, `x-user-email`, `x-user-roles` | Every Gateway | ADR-INFRA-018 §2 |
+| `EnvoyProxy` with `ext_authz` after `rbac`, referenced by `infrastructure.parametersRef` | Every Gateway | ADR-INFRA-018 §2 |
+| Default-deny-all + one rule per flow on the destination's container port | Every namespace | ADR-INFRA-018 §4 |
 | DNS egress rule (UDP+TCP port 53) | Every default-deny namespace | ADR-INFRA-004 §5 |
 | SOPS-encrypted Secret per namespace | Every credential delivered to a pod | ADR-INFRA-006 |
 | `syncOptions: [ServerSideApply=true]` | Any Application whose chart creates CRDs > 256KB | ADR-INFRA-008 §3 |
 | OPA reads `x-user-roles` header via `json.unmarshal` | `allow.rego` role extraction | ADR-INFRA-009 §2 |
 | `deny` conditions integrated via `not denied` inside `allow` | `allow.rego` decision path | ADR-INFRA-009 §3 |
-| `failure_mode_deny: true` with consequence comment referencing ADR-INFRA-002 | Every ext_authz EnvoyFilter | ADR-INFRA-002 §3 |
-| Two ALLOW AuthorizationPolicies (`require-jwt` + `allow-capability-urls`) plus the `deny-admin-paths` DENY | `register` namespace L7 policy | ADR-INFRA-007 §3, ADR-INFRA-004 §3 |
-| HTTPS-only Gateway on :443, cert from a cert-manager ClusterIssuer | External ingress (`infra/k8s/istio/ingress-gateway.yaml`) | ADR-INFRA-013 §2 |
-| `world` ingress allow scoped to the Gateway pod on 443 only | The single public front door under default-deny | ADR-INFRA-013 §3 |
+| `failOpen: false` with consequence comment referencing ADR-INFRA-002 | Every `SecurityPolicy` `extAuth` | ADR-INFRA-002 §3 |
+| Three routes: `register-public` (`jwt.optional`), `register-admin` (`defaultAction: Deny`, `/admin` exact + `/admin/` prefix), `register-authenticated` (token required) | `register` edge policy | ADR-INFRA-007 §3, ADR-INFRA-018 §1 |
+| HTTPS-only Gateway on :443, cert from a cert-manager ClusterIssuer | External ingress (`infra/k8s/gateway/gateway.yaml`) | ADR-INFRA-013 §2 |
+| `world` ingress allow scoped to the proxy pods (`gateway.envoyproxy.io/owning-gateway-name: register-ingress`) on container port 10443 only | The single public front door under default-deny | ADR-INFRA-013 §3 |
+| Cilium `kubeProxyReplacement: true`, k3s without kube-proxy, `encryption.type: wireguard` | The platform module's Cilium release | ADR-INFRA-013 §1, ADR-INFRA-018 §5 |
 | `destination.server: https://kubernetes.default.svc` | Every ArgoCD Application | ADR-INFRA-014 §1 |
 | One SpiceDB preshared key per calling component, per-namespace secret | SpiceDB consumers (register app, runner) | ADR-INFRA-015 §1 |
 
@@ -123,16 +130,16 @@ An upstream chart is admissible only when all three ADR-INFRA-016 §2 conditions
 
 ### Fail-Closed Availability (ADR-INFRA-002)
 
-❌ NEVER deploy a fail-closed component (`failure_mode_deny: true` or equivalent) with a single replica.
+❌ NEVER deploy a fail-closed component (`failOpen: false` or equivalent) with a single replica.
 ✅ INSTEAD: `replicaCount: 2` + PDB `minAvailable: 1`.
 
-❌ NEVER set `failure_mode_deny: true` without a comment stating the consequence and referencing ADR-INFRA-002.
+❌ NEVER set `failOpen: false` without a comment stating the consequence and referencing ADR-INFRA-002.
 ✅ INSTEAD:
 ```yaml
-# failure_mode_deny: true means OPA unavailability → 403, not allow.
+# failOpen: false means OPA unavailability → 403, not allow.
 # This is the fail-closed posture required by the threat model.
 # Consequence: OPA must have ≥2 replicas + PDB (ADR-INFRA-002).
-failure_mode_deny: true
+failOpen: false
 ```
 
 ---
@@ -147,17 +154,24 @@ failure_mode_deny: true
 
 ---
 
-### Network and Identity Controls (ADR-INFRA-004)
+### Edge and East-West Controls (ADR-INFRA-018, ADR-INFRA-004 §5)
 
-❌ NEVER apply an AuthorizationPolicy with HTTP rules using `selector: {}` in Istio ambient mode.
-✅ INSTEAD: `targetRef: { group: gateway.networking.k8s.io, kind: Gateway, name: waypoint }`.
-*Rationale: ztunnel cannot evaluate HTTP attributes; `selector` silently drops all rules → default deny at L4 blocks all east-west traffic.*
+❌ NEVER attach two `SecurityPolicy` resources to one `HTTPRoute`.
+✅ INSTEAD: one policy per route, carrying `jwt`, `authorization` and `extAuth` together.
+*Rationale: the newer policy is marked `Conflicted` and has no effect; nothing fails.*
 
-❌ NEVER add only per-service port rules (e.g. allow register→irmin on 8080) without the HBONE rule.
-✅ INSTEAD: HBONE port 15008 open intra-namespace is mandatory; per-service rules are documentation.
+❌ NEVER remove identity headers with a route filter.
+✅ INSTEAD: `ClientTrafficPolicy` `earlyRequestHeaders.remove` on the Gateway, which acts before routing.
+
+❌ NEVER leave the Gateway on Envoy Gateway's default filter order.
+✅ INSTEAD: an `EnvoyProxy` that places `envoy.filters.http.ext_authz` after `envoy.filters.http.rbac`, referenced from the Gateway's `infrastructure.parametersRef`.
+*Rationale: the default order runs OPA before JWT validation, so OPA sees no `x-user-roles` and denies.*
+
+❌ NEVER admit a pod-to-pod flow by namespace alone, or on a tunnel port.
+✅ INSTEAD: one rule per flow, naming source pod, destination pod and the destination's container port. No mesh tunnel exists.
 
 ❌ NEVER create a default-deny namespace without a DNS egress rule.
-✅ INSTEAD: include `allow-egress-dns` (UDP+TCP port 53) in every default-deny namespace.
+✅ INSTEAD: include `allow-egress-dns` (UDP+TCP port 53) in every default-deny namespace (ADR-INFRA-004 §5).
 
 ---
 
@@ -188,27 +202,27 @@ failure_mode_deny: true
 
 ❌ NEVER write OPA policy that reads `input.parsed_jwt` as the primary identity source.
 ✅ INSTEAD: read `input.request.http.headers["x-user-roles"]` via `json.unmarshal`.
-*Rationale: `parsed_jwt` is base64-decoded without signature verification — trusts unvalidated claims if RequestAuthentication is removed.*
+*Rationale: `parsed_jwt` is base64-decoded without signature verification — trusts unvalidated claims if the edge's `jwt` block is removed.*
 
 ❌ NEVER define `deny` as a standalone OPA rule evaluated independently of `allow`.
 ✅ INSTEAD: gate deny conditions inside `allow`: `allow if { has_recognized_role; not denied }`.
 *Rationale: ext_authz evaluates only the `register/authz/allow` decision path; standalone `deny` rules are silently ignored.*
 
 ❌ NEVER use string-split to parse `x-user-roles` header values.
-✅ INSTEAD: `json.unmarshal(header_val)` — Istio serializes array claims as JSON.
+✅ INSTEAD: `json.unmarshal(header_val)` — the header carries the array claim as JSON.
 
 ---
 
 ### External Ingress Datapath (ADR-INFRA-013)
 
-❌ NEVER enable Cilium `kubeProxyReplacement` — it breaks istiod/ztunnel startup in ambient mode.
-✅ INSTEAD: kube-proxy + k3s servicelb (klipper) own the service datapath; Cilium is CNI + NetworkPolicy only.
+❌ NEVER run Cilium `kubeProxyReplacement` while k3s still starts its own kube-proxy.
+✅ INSTEAD: k3s without kube-proxy, Cilium with `kubeProxyReplacement: true` and `k8sServiceHost`/`k8sServicePort`; k3s servicelb (klipper) still assigns the LoadBalancer address.
 
 ❌ NEVER add a plaintext :80 content listener on the external Gateway — JWTs and capability URLs are credentials.
 ✅ INSTEAD: TLS-only on :443; :80 may only ever be a 301 redirect.
 
-❌ NEVER admit Cilium identity `world` with a broad `endpointSelector`.
-✅ INSTEAD: scope the `world` allow to the Gateway pod on 443 — the single intended front door.
+❌ NEVER admit Cilium identity `world` with a broad `endpointSelector`, or on the listener port.
+✅ INSTEAD: scope the `world` allow to the proxy pods on container port 10443 — the single intended front door. Envoy Gateway serves listener 443 from 10443, and Cilium sees the container port.
 
 ---
 
@@ -305,8 +319,8 @@ project convention at T3/T4 rather than a §6 mandate.
 ❌ NEVER share one SpiceDB preshared key across calling components.
 ✅ INSTEAD: one key per caller (SpiceDB's own secret carries the comma-separated list); each caller holds only its own key in a per-namespace secret.
 
-❌ NEVER scope SpiceDB `WriteRelationships` by bearer token alone.
-✅ INSTEAD: ext_authz gate keyed on the caller's mTLS-verified SPIFFE identity with a static per-identity relation allowlist; reads (`Check`, `LookupResources`, `ReadSchema`) pass ungated.
+❌ NEVER admit SpiceDB from any pod other than its callers.
+✅ INSTEAD: Cilium admits SpiceDB from the register pod and the runner only. The write gate of §2–§5 is retired; the accepted residual (any key holder may write any relation type) is recorded in §6.
 
 ---
 
@@ -323,8 +337,9 @@ change. Coverage completeness does not fix that. So do not wait to notice a gap
 | Replica count, a PDB, or any fail-closed component's availability | ADR-INFRA-002, ADR-INFRA-010 |
 | Where a Helm chart comes from | ADR-INFRA-016, ADR-INFRA-012, ADR-INFRA-010 |
 | The SpiceDB schema or any permission it names | ADR-INFRA-011, ADR-INFRA-010 — and the application repo |
-| An L7 control: JWT validation, header stripping, OPA ext_authz | ADR-INFRA-004, ADR-INFRA-005, ADR-INFRA-009 |
-| A NetworkPolicy or a cross-namespace flow | ADR-INFRA-004, ADR-INFRA-010, ADR-INFRA-008 |
+| An L7 control: JWT validation, header stripping, OPA ext_authz, a route or a SecurityPolicy | ADR-INFRA-018, ADR-INFRA-005, ADR-INFRA-009, ADR-INFRA-007 |
+| A NetworkPolicy or a cross-namespace flow | ADR-INFRA-018, ADR-INFRA-004 §5, ADR-INFRA-010, ADR-INFRA-013 |
+| The Cilium release, the datapath or node encryption | ADR-INFRA-018, ADR-INFRA-013 |
 | How a secret is delivered or stored | ADR-INFRA-006, ADR-INFRA-011 |
 | A test, or deciding which layer an assertion belongs to | ADR-INFRA-005 |
 
@@ -340,11 +355,12 @@ creates a new interaction adds a row here.
 |---|---|
 | 017 × 012 | ADR-INFRA-017 adds **no** supply-chain rules — `mise.toml` is governed entirely by ADR-INFRA-012. Reading 017 alone suggests mise is its own regime; reading 012 alone leaves `mise.toml` out of scope. Sharper still: §6's approval block is formally mandated only at T1/T2, while recording it for the T3/T4 tools in `mise.toml` is project convention — so a strict §6 reading calls those blocks unnecessary and the convention calls their absence a defect. |
 | 010 × 002 × the application | SpiceDB's `replicaCount: 2` and PDB are a **security posture, not a performance setting**. The reason lives in the application — it treats any SpiceDB error as 403 — which makes SpiceDB fail-closed, which triggers ADR-INFRA-002's ≥ 2 replicas and PDB "in all environments, including dev". Tuning it down for a local cluster weakens authorization availability, and nothing in the chart says so. |
-| 010 × 016 | ADR-INFRA-016 makes a **local chart the default for every workload**, whether or not an official vendor chart exists; its official-chart exception is confined to the bootstrap platform layer installed by Terraform (Cilium, Istio, cert-manager, ArgoCD, Image Updater). So finding an official chart for a workload does not open the §2 exception — the local chart stays. |
+| 010 × 016 | ADR-INFRA-016 makes a **local chart the default for every workload**, whether or not an official vendor chart exists; its official-chart exception is confined to the bootstrap platform layer installed by Terraform (Cilium, Envoy Gateway, cert-manager, ArgoCD, Image Updater). So finding an official chart for a workload does not open the §2 exception — the local chart stays. |
 | 011 × 010 | A permission change spans **two repositories**: `schema.zed` and the Scala code that references it live in the application repo; the SpiceDB runtime lives here. The schema-and-code atomicity invariant is enforced by the application repo's CI run, not by anything in this repo. Looking for the schema here finds nothing, and changing the runtime here does not move the schema. |
-| 005 × 004 | ADR-INFRA-005's static conftest layer is where ADR-INFRA-004's L7 controls are actually asserted — the Rego that checks the `strip-identity-headers` EnvoyFilter removes `x-user-id`, `x-user-email` and `x-user-roles`. Change 004's header set without the Rego and the test still passes while the control is wrong. |
+| 005 × 018 | ADR-INFRA-005's static conftest layer is where ADR-INFRA-018's edge controls are actually asserted — `gateway.rego` checks the `ClientTrafficPolicy` removes `x-user-id`, `x-user-email` and `x-user-roles`, and `combined/edge.rego` checks one `SecurityPolicy` per route. The one-policy rule needs every manifest at once, so it runs only under `conftest test --combine`; the per-file run never loads it. Change 018's header set without the Rego and the test still passes while the control is wrong. |
+| 013 × 018 × 005 | ADR-INFRA-013 §2 fixes the listener at 443, ADR-INFRA-018 §4 makes Cilium enforce container ports, and Envoy Gateway serves listener 443 from container port 10443. A `world` rule on 443 reads as matching 013 and admits nothing; the conftest front-door rule names 10443 for the same reason. |
 | 011 × 006 | The SpiceDB pre-shared key has two sanctioned delivery paths — a CI secret, or a mounted SOPS volume. Its handling rules come from ADR-INFRA-006 and its delivery from ADR-INFRA-011, so neither ADR alone tells you whether a given arrangement is correct. |
-| 007 × 004 × 012 | The two ALLOW policies constrain **different dimensions**, and an ALLOW is satisfied when any policy matches. `require-jwt` constrains identity and carries no path clause, so one valid token admits every path; `allow-capability-urls` constrains path and not identity. A path absent from the capability list is therefore closed only while no caller holds a token — turning identity on opens it, which reads as the opposite of what adding authentication should do. Only a DENY policy, evaluated before every ALLOW, closes a path in both modes; `deny-admin-paths` is that policy for `/admin`. |
+| 007 × 018 | Path classes are decided by **route matching**, not by policy evaluation order. Gateway API picks the most specific match, so `/admin` reaches `register-admin` (Deny) and `/w/…` reaches `register-public` only while those routes match exactly what they name. A `PathPrefix` of `/admin/` does not match the request `/admin`, which then falls through to `register-authenticated` and is served to any token holder. Widening `register-public`'s matches serves a protected path with no token. `httproute.rego` pins both routes' matches. |
 
 ---
 
@@ -354,9 +370,9 @@ Any of the following require a `⚠️ Decision Required` before proceeding:
 
 1. Any change to `namespaceResourceWhitelist` or `clusterResourceWhitelist` in an AppProject
 2. **Any new external `repoURL`** — apply ADR-INFRA-016 §2 three-condition test before raising; if any condition fails, the answer is a local chart, not a question
-3. Widening any security resource: removing a NetworkPolicy rule, relaxing PeerAuthentication mode, adding a public path exception to AuthorizationPolicy
+3. Widening any security resource: adding a NetworkPolicy allow, widening a route's path matches, adding a public path to `register-public`, setting `jwt.optional` on another route
 4. Changing a SOPS secret key name (all consumers break on next sync)
-5. Setting `failure_mode_deny: false` or switching an ext_authz filter to fail-open
+5. Setting `failOpen: true` or removing `failOpen: false` from a `SecurityPolicy` `extAuth`
 6. Adding `syncOptions: [Replace=true]` (destructive — deletes and recreates the resource)
 7. Deploying a new Application that installs cluster-scoped resources without a dedicated AppProject
 8. Removing or weakening any conftest `deny` rule, bats assertion, or OPA unit test
@@ -380,7 +396,9 @@ All ADRs present in `docs/adr/` are live regardless of their "Status:" field.
 Deletion is the only form of archival — a file that exists is in force.
 Treat every existing ADR document as accepted for alignment purposes.
 
-Current ADRs in force: ADR-INFRA-001 through ADR-INFRA-017, plus the
-ADR-INFRA-002 and ADR-INFRA-004 appendices, which carry detail belonging to
-their parent and rule no subject of their own. `ADR-00X.md` is the authoring
+Current ADRs in force: ADR-INFRA-001 through ADR-INFRA-018, plus the
+ADR-INFRA-002 appendix, which carries detail belonging to its parent and rules
+no subject of its own. ADR-INFRA-004 is partly superseded by ADR-INFRA-018;
+only its §5 is in force, and each superseded section is marked where it sits.
+ADR-INFRA-015's §2–§5 are retired the same way. `ADR-00X.md` is the authoring
 template for a new ADR and is not a decision record.

@@ -9,7 +9,7 @@ user-invocable: true
 Run the `infra-code-quality-review` skill before committing to catch supply chain,
 security, ADR compliance, and configuration issues before they reach the cluster.
 
-**Core principle:** A broken NetworkPolicy or misconfigured AuthorizationPolicy is
+**Core principle:** A broken NetworkPolicy or misconfigured SecurityPolicy is
 silent in git. It only fails in the cluster — often at 2am. Review catches it in the diff.
 
 ---
@@ -18,10 +18,10 @@ silent in git. It only fails in the cluster — often at 2am. Review catches it 
 
 **Mandatory:**
 - After completing any TODO.md step or sub-step
-- After adding or modifying: Helm chart templates, NetworkPolicies, Istio manifests,
+- After adding or modifying: Helm chart templates, NetworkPolicies, Gateway API and Envoy Gateway manifests,
   ArgoCD Applications or AppProjects, OPA/Rego files, conftest policies, SOPS secrets
-- Before committing anything that touches security resources (PeerAuthentication,
-  AuthorizationPolicy, EnvoyFilter, `failure_mode_deny`)
+- Before committing anything that touches security resources (SecurityPolicy,
+  ClientTrafficPolicy, EnvoyProxy, HTTPRoute matches, `failOpen`)
 - Before merging any branch to `main`
 
 **Optional but valuable:**

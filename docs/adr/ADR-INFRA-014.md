@@ -90,12 +90,12 @@ and need no overlay.
 
 ```
 infra/k8s/
-  shared/istio/..., network-policy/..., rbac/..., kyverno/..., opa/...   # 11 of 12 files today
+  shared/gateway/..., network-policy/..., rbac/..., kyverno/...   # every file except the issuers
   local/cert-manager/selfsigned-issuer.yaml
   hetzner/cert-manager/acme-issuer.yaml
 ```
 
-Each cluster's `mesh-policy` Application (now one per cluster, per Decision 1) uses
+Each cluster's `edge-policy` Application (now one per cluster, per Decision 1) uses
 ArgoCD's multi-source support to sync `infra/k8s/shared` plus its own `infra/k8s/<env>`.
 
 ### 4. Default to `shared/`; split only on real divergence
@@ -151,7 +151,7 @@ spec:
 | `infra/helm/register/`, `frontend/`, `irmin/` | `values.yaml` + image-repo overlay `values-localreg.yaml` / `values-ghcr.yaml` |
 | `infra/helm/keycloak/` | `values.yaml` + cluster overlay `values-local.yaml` / `values-hetzner.yaml` (realm file) |
 | `infra/k8s/shared/`, `infra/k8s/local/`, `infra/k8s/hetzner/` | Raw-manifest environment split |
-| `infra/argocd/apps/mesh-policy.yaml` (one per cluster) | Multi-source: `infra/k8s/shared` + `infra/k8s/<env>` |
+| `infra/argocd/apps/edge-policy.yaml` (one per cluster) | Multi-source: `infra/k8s/shared` + `infra/k8s/<env>` |
 
 ---
 

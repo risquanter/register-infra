@@ -1,8 +1,8 @@
 # ADR-INFRA-015: SpiceDB Write-Scoping Enforcement
 
-**Status:** Accepted (awaiting implementation)
+**Status:** Accepted (awaiting implementation). §1 and §6 are in force. §2–§5, the write gate, are retired: the mesh identity they key on no longer exists (ADR-INFRA-018).
 **Date:** 2026-07-08
-**Tags:** spicedb, authorization, least-privilege, opa, ext-authz, mesh-identity, defense-in-depth
+**Tags:** spicedb, authorization, least-privilege, preshared-key, network-policy, defense-in-depth
 
 ---
 
@@ -23,8 +23,9 @@
   reach relations belonging to a more trusted tier.
 - Read-side authorization checks legitimately span the entire relationship graph by
   design; write-side operations do not. The two require different scoping treatment.
-- Mesh-verified workload identity (mTLS/SPIFFE) is bound to the pod presenting it
-  and cannot be replayed after exfiltration, unlike a bearer token.
+- A gate that scopes writes by caller needs a caller identity the caller cannot
+  forge. A bearer token can be replayed after exfiltration; a network address
+  identifies a pod only as far as the network policy that admits it.
 
 ---
 
@@ -54,6 +55,8 @@ identified and revocable independently of the other.
 
 ### 2. An ext_authz gateway scopes writes by workload identity, not by token
 
+> **Retired.** The gate keyed on the caller's mesh identity, which ADR-INFRA-018 removes. §6 states what holds instead.
+
 ```yaml
 # infra/k8s/opa/spicedb-write-gate.yaml — EnvoyFilter on a waypoint for `infra`
 grpc_service:
@@ -78,6 +81,8 @@ just that some valid token was presented.
 
 ### 3. A static per-identity relation allowlist
 
+> **Retired** with §2, whose gate evaluated it.
+
 ```rego
 # infra/helm/opa/policies/spicedb_write_gate.rego
 allowed_relations := {
@@ -99,16 +104,43 @@ application code alone.
 
 ### 4. Reads are not gated by this mechanism
 
+> **Retired** with §2. No mechanism gates writes or reads.
+
 `Check`, `LookupResources`, `ReadSchema`, and every non-`WriteRelationships` call
 pass through ungated. Authorization checks legitimately need visibility across the
 whole graph; scoping reads the same way would break normal operation.
 
 ### 5. Schema changes and the allowlist are updated together, deliberately
 
+> **Retired** with §3. No allowlist exists.
+
 The allowlist in Decision 3 is derived from `schema.zed`'s relation set but is not
 generated from it automatically. A new relation added to the schema does not
 silently become writable by every caller — the allowlist requires its own
 deliberate, reviewed change alongside the schema change.
+
+### 6. Reachability is scoped by Cilium; the residual is accepted
+
+Cilium admits SpiceDB only from the register pod and the runner. Each caller holds its
+own key (§1), so a leaked key is identified and revoked alone. Any caller holding a valid
+key may write any relation type.
+
+```yaml
+# infra/k8s/network-policy/infra.yaml — the register side. The runner's rule
+# (port 50051) is added with the runner namespace (ADR-INFRA-011).
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: spicedb } }
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: register } }
+          podSelector: { matchLabels: { app.kubernetes.io/name: register } }
+      ports: [{ protocol: TCP, port: 8080 }]
+```
+
+**Accepted residual:** a compromised register server may write any relation type,
+including team- and organisation-level relations. The boundary between tenants is one
+SpiceDB per tenant. It needs a tenant concept in the application's model, which does not
+exist yet.
 
 ---
 
@@ -131,6 +163,8 @@ spicedb:
 ```
 
 ### ❌ Scoping by bearer token instead of workload identity
+
+> **Retired** with §2. The two smells below concern the write gate.
 
 ```rego
 # BAD: token value proves nothing about which workload sent the request —
@@ -163,10 +197,7 @@ deny if input.request.path == "/v1/relationships/write" and relation_not_allowed
 |----------|---------|
 | `infra/secrets/spicedb-register.enc.yaml`, `runner-spicedb-token.enc.yaml` | Separate preshared keys per caller |
 | `infra/helm/spicedb/values.yaml` | Comma-joined `preshared-key` value covering both |
-| `infra/k8s/istio/waypoint-infra.yaml` (new) | Waypoint for the `infra` namespace |
-| `infra/k8s/opa/spicedb-write-gate.yaml` (new) | EnvoyFilter, ext_authz on the infra waypoint |
-| `infra/helm/opa/policies/spicedb_write_gate.rego` (new) | Per-identity relation allowlist |
-| `tests/opa/spicedb_write_gate_test.rego` (new) | Unit tests for the allowlist |
+| `infra/k8s/network-policy/infra.yaml` | SpiceDB admitted from the register pod and the runner only (§6) |
 
 ---
 
@@ -178,6 +209,8 @@ deny if input.request.path == "/v1/relationships/write" and relation_not_allowed
 - **Why rejected**: leaves the entire authorization graph reachable from whichever component is most exposed to compromise. Acceptable only while the product had a single, undifferentiated deployment target — the multi-layer design (public/Layer 0, small-team/Layer 1, enterprise/Layer 2) sharing one SpiceDB backend removes that justification. A compromise of the Layer-0-facing app must not reach Layer-2 org/team relations.
 
 ### Minimal purpose-built shim instead of the OPA/waypoint pattern
+
+> The two alternatives below were weighed against the retired write gate of §2.
 
 - **What**: a small dedicated proxy in front of SpiceDB checking caller identity against a static allowlist, without a full Istio waypoint or OPA policy.
 - **Why rejected**: duplicates infrastructure the mesh already provides (mTLS, SPIFFE identity, ext_authz) instead of reusing it. A second, bespoke enforcement mechanism is an additional component to secure, test, and maintain, with none of the existing OPA policy-testing conventions (`allow_test.rego`-style unit tests) available for free. The marginal cost of one more EnvoyFilter + Rego policy is smaller than a wholly separate enforcement component, given the waypoint pattern and OPA deployment already exist for `register`.
@@ -191,8 +224,8 @@ deny if input.request.path == "/v1/relationships/write" and relation_not_allowed
 
 ## References
 
-- [ADR-INFRA-010](ADR-INFRA-010.md) — SpiceDB runtime: HTTP in-cluster, mesh mTLS
+- [ADR-INFRA-010](ADR-INFRA-010.md) — SpiceDB runtime: HTTP in-cluster
+- [ADR-INFRA-018](ADR-INFRA-018.md) — the mesh's removal, which retires the write gate
 - [ADR-INFRA-011](ADR-INFRA-011.md) — in-cluster runner; rejected exporting cluster credentials; runner namespace and secret path this ADR builds on
 - [ADR-INFRA-014](ADR-INFRA-014.md) — Multi-Environment GitOps Topology; same blast-radius reasoning applied to ArgoCD's own topology
-- `infra/k8s/opa/ext-authz-filter.yaml`, `allow.rego` — the register API's own ext_authz gate; the established pattern this decision extends to SpiceDB
 - TODO.md § L2 Path Step 3 (K.6), § SpiceDB Write-Scoping Enforcement

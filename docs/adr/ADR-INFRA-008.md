@@ -8,8 +8,8 @@
 
 ## Context
 
-- Istio's gateway controller generates waypoint Deployments from an internal template that does NOT include `seccompProfile` in the pod security context
-- Namespaces enforcing restricted Pod Security Standards (PSS) reject pods without `seccompProfile.type: RuntimeDefault`, causing waypoint scheduling to fail
+- A controller that generates Deployments from its own template — the Envoy Gateway controller for the edge proxy in `register` — decides the pod security context, and the template may omit `seccompProfile`
+- Namespaces enforcing restricted Pod Security Standards (PSS) reject pods without `seccompProfile.type: RuntimeDefault`, so such a generated pod fails to schedule
 - The previous solution — a PostSync `kubectl patch` Job — was fragile: container image removal by vendor caused `ImagePullBackOff`, and Job lifecycle issues stalled ArgoCD syncs indefinitely
 - Admission mutation applies at pod creation time, before PSS admission evaluation, eliminating the timing gap between pod creation and patch application
 - Kyverno is CNCF Graduated and installs cluster-level resources (CRDs, webhooks, ClusterRoles) that must be scoped in a dedicated AppProject to preserve blast-radius containment (ADR-INFRA-003)
@@ -106,9 +106,9 @@ spec:
                 type: RuntimeDefault
 ```
 
-### 5. Policy Instances via `mesh-policy` App (Platform Project)
+### 5. Policy Instances via `edge-policy` App (Platform Project)
 
-The ClusterPolicy manifest lives under `infra/k8s/kyverno/` and is deployed by the `mesh-policy` Application (project: `platform`). This keeps policy instances alongside other security manifests (Istio, NetworkPolicy, RBAC).
+The ClusterPolicy manifest lives under `infra/k8s/kyverno/` and is deployed by the `edge-policy` Application (project: `platform`). This keeps policy instances alongside other security manifests (edge policy, NetworkPolicy, RBAC).
 
 ---
 
@@ -201,7 +201,7 @@ spec:
 
 ### PostSync kubectl-patch Job
 
-- **What**: ArgoCD PostSync hook runs a `kubectl patch` command after each sync to add `seccompProfile` to the waypoint Deployment
+- **What**: ArgoCD PostSync hook runs a `kubectl patch` command after each sync to add `seccompProfile` to the generated Deployment
 - **Why rejected**: fragile image dependency (Broadcom removed `bitnami/kubectl:1.31`), Job lifecycle stalls ArgoCD sync, timing window between pod creation and patch allows PSS rejection. Admission mutation eliminates all three failure modes.
 
 ### Gatekeeper (OPA) Mutation
@@ -213,7 +213,7 @@ spec:
 
 ## Obsolescence Criteria
 
-This ADR and the `inject-seccomp-profile` ClusterPolicy become obsolete when istiod adds `seccompProfile` natively to the waypoint Deployment template. Track upstream: `https://github.com/istio/istio/issues` (search: waypoint seccompProfile restricted PSS). Remove the ClusterPolicy and evaluate decommissioning Kyverno when resolved.
+This ADR and the `inject-seccomp-profile` ClusterPolicy become obsolete when every controller-generated pod in `register` — the Envoy Gateway proxy — carries `seccompProfile: RuntimeDefault` without the mutation. Remove the ClusterPolicy and evaluate decommissioning Kyverno then.
 
 ---
 
@@ -222,4 +222,3 @@ This ADR and the `inject-seccomp-profile` ClusterPolicy become obsolete when ist
 - [ADR-INFRA-003](ADR-INFRA-003.md) — AppProject scoping (kyverno project)
 - [ADR-INFRA-002](ADR-INFRA-002.md) — fail-closed availability guarantees
 - Kyverno Documentation: https://kyverno.io/docs/
-- Istio Ambient Waypoint PSS: https://github.com/istio/istio/issues

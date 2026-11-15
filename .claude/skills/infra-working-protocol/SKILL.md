@@ -60,9 +60,9 @@ Stop immediately on any of these **that are NOT already covered by the approved 
 2. **Any new external artifact (any tier)** — before proposing adoption, classify the tier (T1–T4 per ADR-INFRA-012 §1), verify vendor identity (primary vendor org only), confirm the cooldown period has elapsed from the public release date, verify pinning is possible, and confirm a security disclosure URL exists for T1/T2. If any condition fails: use a local alternative or write local infrastructure. Community forks and third-party distributions are rejected unconditionally at all tiers — do not present them as options.
 3. Any new ArgoCD Application that installs CRDs or cluster-scoped RBAC (new cluster-scope footprint)
 4. Changing a SOPS-encrypted secret key name (breaks all consumers simultaneously — requires coordinated deploy)
-5. Changing `failure_mode_deny`, `mtls.mode: STRICT/PERMISSIVE`, or `action: DENY/ALLOW` on any security resource
+5. Changing `failOpen`, `jwt.optional`, `authorization.defaultAction`, or a rule's `action: Deny/Allow` on any security resource
 6. Adding `syncOptions: [Replace=true]` or `ServerSideApply=true` without documented rationale (destructive sync behaviour)
-7. Any change that widens access: removing a NetworkPolicy rule, relaxing a PeerAuthentication, adding a `requestPrincipals: ["*"]` path exception
+7. Any change that widens access: adding a NetworkPolicy allow, widening an HTTPRoute's path matches, adding a path to `register-public`, removing the `register-admin` Deny
 8. Removing, weakening, or reframing any conftest `deny` rule, bats assertion, or OPA unit test
 9. Any solution with trade-offs or caveats — including "it works but..."
 
@@ -139,11 +139,11 @@ A bats failure or conftest violation encountered during work is **yours to fix**
    - [ ] Cross-file values annotated with `register-infra/issuer-sync` or equivalent (ADR-INFRA-001 §2)
    - [ ] Fail-closed components have ≥2 replicas + PDB + consequence comment (ADR-INFRA-002)
    - [ ] Each ArgoCD app references a scoped project, not `default` (ADR-INFRA-003)
-   - [ ] HBONE NetworkPolicy present for any new ambient-enrolled namespace (ADR-INFRA-004 §2)
-   - [ ] `targetRef: waypoint` used on AuthorizationPolicy, not `selector: {}` (ADR-INFRA-004)
+   - [ ] Every pod-to-pod flow has a rule on the destination's container port (ADR-INFRA-018 §4)
+   - [ ] One SecurityPolicy per HTTPRoute; header removal in the ClientTrafficPolicy; ext_authz after rbac in the EnvoyProxy (ADR-INFRA-018 §1, §2)
    - [ ] New secrets are SOPS-encrypted per-namespace (ADR-INFRA-006)
    - [ ] Kyverno operator resources stay in `kyverno` project; ClusterPolicy in `platform` (ADR-INFRA-008)
-   - [ ] OPA reads mesh-injected headers, not `input.parsed_jwt` (ADR-INFRA-009)
+   - [ ] OPA reads edge-injected headers, not `input.parsed_jwt` (ADR-INFRA-009)
    - [ ] `deny` conditions integrated into `allow` rule, not as independent rules (ADR-INFRA-009)
 3. Notify user on any compliance issue found. Wait for decision before marking phase complete.
 

@@ -148,10 +148,9 @@ docs/
     ADR-INFRA-002-appendix.md   #   OPA namespace isolation analysis
     ADR-INFRA-003.md            #   AppProject scoping — least-privilege ArgoCD boundaries
     ADR-INFRA-004.md            #   Defense-in-depth — layered network and identity controls
-    ADR-INFRA-004-appendix.md   #   Ambient mesh security model deep-dive
     ADR-INFRA-005.md            #   Testing strategy — tool selection and skip semantics
     ADR-INFRA-006.md            #   Per-namespace SOPS secrets (DB credentials)
-    ADR-INFRA-007.md            #   SPA serving strategy — nginx frontend + Istio Gateway ingress
+    ADR-INFRA-007.md            #   SPA serving strategy — nginx frontend + Envoy Gateway ingress
     ADR-INFRA-008.md            #   Kyverno admission mutation — policy-based pod patching
     ADR-INFRA-009.md            #   BeyondCorp identity model — infrastructure-asserted headers
     ADR-INFRA-010.md            #   SpiceDB runtime — Helm deployment, network isolation, fail-closed availability
@@ -161,6 +160,8 @@ docs/
     ADR-INFRA-014.md            #   Multi-environment GitOps topology
     ADR-INFRA-015.md            #   SpiceDB write-scoping enforcement
     ADR-INFRA-016.md            #   Helm chart sourcing — local charts by default
+    ADR-INFRA-017.md            #   Developer and CI toolchain management — mise
+    ADR-INFRA-018.md            #   Edge enforcement by Envoy Gateway, east-west control by Cilium
 tests/
   run-regression.sh             # wrapper with strict skip semantics (ADR-INFRA-005)
   bats/

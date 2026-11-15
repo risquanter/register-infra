@@ -1669,7 +1669,8 @@ Each phase ends with a fresh local bring-up from Terraform and a green run of th
 | ADR-INFRA-016 | The rule stands. The scope sentence of §1 and the platform-chart table of §2 name Envoy Gateway in place of Istio. |
 | ADR-INFRA-017 | The rule stands. The tool list in its context loses `istioctl`. |
 | ADR-INFRA-001, 002, 003, 005, 008, 010, 014 | The rules stand. Each has passages that name an Istio resource, the tunnel, or the `mesh-policy` Application, and those passages are reworded: the file path in 001's implementation table, the example policy in 002, the project table in 003, the example manifests in 005, the waypoint context and §5 of 008, the port note in 010, the paths and the Application name in 014. |
-| ADR-INFRA-006, 011 | Compliant, no change. |
+| ADR-INFRA-006 | Compliant. Its reference to ADR-INFRA-004 §1 is repointed to ADR-INFRA-018 §4. |
+| ADR-INFRA-011 | Compliant, no change. |
 | register ADR-012, in the sibling repository `register` | §1 names Istio ambient and §7 names the waypoint. The amendment is register's work, recorded once by phase 0a. |
 
 Passages the plan contradicts, each resolved by the amendment above. ADR-INFRA-004 §3: "A waypoint proxy must be deployed in the register namespace in every environment". ADR-INFRA-013, alternatives: "Keep kube-proxy; do not enable kpr". ADR-INFRA-015 §2: "evaluated against the caller's mTLS-verified SPIFFE identity, never the bearer token". `docs/THREAT-CATALOG.md`: "All namespaces with `istio.io/dataplane-mode: ambient` MUST have the Istio ambient mesh active".

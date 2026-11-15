@@ -138,7 +138,7 @@ env:
 ## References
 
 - ADR-INFRA-003 §2 (explicit resource kind whitelists — least-privilege scoping)
-- ADR-INFRA-004 §1 (both NetworkPolicy and PeerAuthentication required — defense-in-depth extends to credential isolation)
+- ADR-INFRA-018 §4 (per-port NetworkPolicy between pods — defense-in-depth extends to credential isolation)
 - AUTHORIZATION-PLAN.md Phase K.3 (PostgreSQL on K8s — separate DBs/schemas)
 - IMPLEMENTATION-PLAN.md DP-9 (in-memory initially, PG follows cheleb patterns)
 - [tutorial-paths/secrets-load.md §5](../tutorial-paths/secrets-load.md#5-create-and-encrypt-the-secret-files) (per-namespace secret creation — implementation steps)

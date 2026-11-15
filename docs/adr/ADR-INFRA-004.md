@@ -1,12 +1,14 @@
 # ADR-INFRA-004: Defense-in-Depth — Layered Network and Identity Controls
 
-**Status:** Accepted  
+**Status:** Partly superseded by ADR-INFRA-018. §1–§4, the Code Smells, the Implementation table and the Alternatives Rejected are superseded; §5 is in force.  
 **Date:** 2026-03-12  
 **Tags:** network-policy, peer-authentication, mtls, defense-in-depth, ambient, hbone, waypoint
 
 ---
 
 ## Context
+
+> **Superseded by ADR-INFRA-018.** These bullets describe Istio ambient mode, which the cluster no longer runs. They are kept as the context of §1–§4.
 
 - Istio Ambient mode uses HBONE (HTTP-Based Overlay Network Encapsulation) on port 15008 for all intra-namespace pod-to-pod traffic — Cilium sees port 15008 (the tunnel), not the application port inside it
 - Cilium NetworkPolicy and Istio PeerAuthentication operate at different layers with different scopes: NetworkPolicy is L3/L4 label-based; PeerAuthentication is SPIFFE identity-based (X.509 certificates issued per service account)
@@ -19,6 +21,8 @@
 ## Decision
 
 ### 1. Three Enforcement Layers with Distinct Scopes
+
+> **Superseded by ADR-INFRA-018 §1 and §4.** Envoy Gateway is the L7 enforcement point at the edge, and Cilium enforces pod-to-pod reachability on application ports. No ztunnel layer exists.
 
 Each layer enforces a specific class of controls. No single layer is sufficient alone.
 
@@ -38,6 +42,8 @@ L7      Waypoint proxy        HTTP-level enforcement   JWT validation, header st
 ```
 
 ### 2. HBONE Port 15008 Open Intra-Namespace, Identity-Gated by ztunnel
+
+> **Superseded by ADR-INFRA-018 §4.** No tunnel exists. Per-service application-port rules are the enforced controls, and no rule admits port 15008.
 
 Cilium allows TCP port 15008 between all pods in the same namespace. Per-service application-port rules (e.g. "register → irmin on 8080") are retained as topology documentation but are not enforceable by Cilium in Ambient mode — the application port is inside the encrypted HBONE tunnel.
 
@@ -69,6 +75,8 @@ spec:
 
 ### 3. Waypoint Proxy Required in All Environments (Including Local k3d)
 
+> **Superseded by ADR-INFRA-018 §1–§3.** No waypoint is deployed. JWT validation, header removal and the OPA call run in the Envoy Gateway proxy, in every environment.
+
 A waypoint proxy must be deployed in the `register` namespace in every environment. Without a waypoint, L7 enforcement is completely absent — JWT validation, header stripping, and OPA ext_authz do not run. This applies equally to local development (k3d) and production (Hetzner).
 
 The waypoint does not require TLS termination or external ingress — it processes intra-namespace traffic transparently once deployed as a Gateway resource.
@@ -86,10 +94,12 @@ spec:
 > **Implementation status:** Deployed. Waypoint applied and namespace enrolled
 > via `istioctl waypoint apply -n register --enroll-namespace` (2026-03-18).
 > All L7 policies (RequestAuthentication, AuthorizationPolicy, EnvoyFilter,
-> ext_authz) target the waypoint. See [ADR-INFRA-004-appendix](ADR-INFRA-004-appendix.md)
+> ext_authz) target the waypoint. See [ADR-INFRA-004-appendix](../archive/ADR-INFRA-004-appendix.md)
 > for the security analysis that motivated this decision.
 
 ### 4. PeerAuthentication STRICT Per Namespace
+
+> **Superseded by ADR-INFRA-018 §4 and §5.** No PeerAuthentication exists. Kubelet health probes reach pods from the node, not from `169.254.7.127`, and need no rule of their own. Cilium WireGuard encrypts pod traffic between nodes.
 
 Every namespace containing application workloads must have PeerAuthentication STRICT. This ensures ztunnel rejects any connection from a process without a valid SPIFFE certificate.
 
@@ -181,6 +191,8 @@ egress:
 ---
 
 ## Code Smells
+
+> **Superseded by ADR-INFRA-018**, whose Code Smells apply. The smells below concern Istio ambient mode.
 
 ### ❌ Per-Service NetworkPolicy Without HBONE Allow
 
@@ -310,6 +322,8 @@ spec:
 
 ## Implementation
 
+> **Superseded by ADR-INFRA-018's Implementation table.** The rows below name Istio files that no longer exist. §5's DNS rule lives in every file under `infra/k8s/network-policy/`.
+
 | Location | Pattern |
 |----------|---------|
 | `infra/k8s/network-policy/register.yaml` | Default-deny + HBONE allow + per-service rules (topology docs) + DNS egress |
@@ -321,6 +335,8 @@ spec:
 ---
 
 ## Alternatives Rejected
+
+> **Superseded by ADR-INFRA-018.** These alternatives were weighed against Istio ambient mode, which ADR-INFRA-018 retires.
 
 ### Cilium L7 Policy (CiliumNetworkPolicy with L7 rules)
 
@@ -345,4 +361,5 @@ spec:
 - ADR-012 §7 trust invariants T1–T4
 - [ADR-INFRA-009](ADR-INFRA-009.md) — BeyondCorp identity model: header stripping + mesh-injected identity
 - CIS Kubernetes Benchmark 5.3 (Network Policies)
-- [ADR-INFRA-004-appendix](ADR-INFRA-004-appendix.md) — deep-dive: HBONE security model, attack scenarios, and enforcement layer analysis
+- [ADR-INFRA-004-appendix](../archive/ADR-INFRA-004-appendix.md) — archived deep-dive: HBONE security model, attack scenarios, and enforcement layer analysis
+- [ADR-INFRA-018](ADR-INFRA-018.md) — edge enforcement by Envoy Gateway, east-west control by Cilium

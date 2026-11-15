@@ -12,8 +12,8 @@
 
 ## Context
 
-- Infrastructure misconfigurations are silent — a missing EnvoyFilter or a broken AuthorizationPolicy returns a generic HTTP error with no stack trace pointing to the root cause
-- Static YAML analysis (no cluster) catches structural regressions cheapest; live-cluster tests catch behavioural regressions that static analysis cannot (filter ordering, mTLS handshake, network policy enforcement)
+- Infrastructure misconfigurations are silent — a missing header-removal policy or a conflicted SecurityPolicy returns a generic HTTP error with no stack trace pointing to the root cause
+- Static YAML analysis (no cluster) catches structural regressions cheapest; live-cluster tests catch behavioural regressions that static analysis cannot (filter ordering, encryption, network policy enforcement)
 - Raw bash test scripts lack structured output (TAP/JUnit), skip semantics, and test isolation — CI cannot distinguish "all passed" from "nothing was tested"
 - Kubernetes-native test frameworks (chainsaw) excel at declarative resource assertions but are unsuitable for HTTP-level behavioural tests that require curl, Envoy admin API inspection, or token negotiation
 - Test **skip** semantics must be explicit: a green CI pipeline where all tests were silently skipped is a false-confidence vulnerability
@@ -48,19 +48,23 @@ bats tests/bats/
 Write Rego rules that assert structural invariants on raw manifests. These run in CI without a cluster and catch regressions before merge.
 
 ```rego
-# tests/conftest/policy/envoyfilter.rego
+# tests/conftest/policy/gateway.rego
 package main
 
-deny[msg] {
-    input.kind == "EnvoyFilter"
-    input.metadata.name == "strip-identity-headers"
-    headers := input.spec.configPatches[_].patch.value.typed_config.request_headers_to_remove
-    required := {"x-user-id", "x-user-email", "x-user-roles"}
-    missing := required - {h | h := headers[_]}
+import rego.v1
+
+identity_headers := {"x-user-id", "x-user-email", "x-user-roles"}
+
+deny contains msg if {
+    input.kind == "ClientTrafficPolicy"
+    removed := {lower(h) | h := input.spec.headers.earlyRequestHeaders.remove[_]}
+    missing := identity_headers - removed
     count(missing) > 0
-    msg := sprintf("EnvoyFilter missing identity headers in request_headers_to_remove: %v", [missing])
+    msg := sprintf("ClientTrafficPolicy '%s' does not remove the identity headers %v", [input.metadata.name, missing])
 }
 ```
+
+A check that needs several manifests at once — one SecurityPolicy per HTTPRoute — runs with `conftest test --combine`, from a policy in its own package under `tests/conftest/policy/combined/`.
 
 ### 3. Bats-Core for Behavioural Tests
 
@@ -90,16 +94,16 @@ spec:
   steps:
     - assert:
         resource:
-          apiVersion: security.istio.io/v1
-          kind: RequestAuthentication
+          apiVersion: gateway.envoyproxy.io/v1alpha1
+          kind: SecurityPolicy
           metadata:
-            name: keycloak-jwt
+            name: register-authenticated
             namespace: register
 ```
 
 ### 5. Skip = Exit 2 (Distinct From Pass and Fail)
 
-Tests that cannot run due to missing prerequisites (no cluster, no token, no waypoint pod) exit with code **2**. CI pipelines must treat exit 2 as a blocking condition on protected branches.
+Tests that cannot run due to missing prerequisites (no cluster, no token, no edge proxy pod) exit with code **2**. CI pipelines must treat exit 2 as a blocking condition on protected branches.
 
 | Exit code | Meaning | CI action |
 |-----------|---------|-----------|
@@ -147,11 +151,11 @@ spec:
   steps:
     - assert:
         resource:
-          apiVersion: security.istio.io/v1
-          kind: PeerAuthentication
+          apiVersion: gateway.envoyproxy.io/v1alpha1
+          kind: SecurityPolicy
           spec:
-            mtls:
-              mode: STRICT
+            extAuth:
+              failOpen: false
 ```
 
 ### ❌ Skip That Passes Silently
@@ -178,7 +182,7 @@ exit 0  # always green
 
 | Location | Tool | What it covers |
 |----------|------|----------------|
-| `tests/conftest/` | conftest (Rego) | Static policy: EnvoyFilter headers, no DENY on identity, PeerAuth STRICT, PSS labels |
+| `tests/conftest/` | conftest (Rego) | Static policy: header removal, filter order, no Deny on identity, one SecurityPolicy per route, PSS labels |
 | `tests/chainsaw/` *(deferred — see TODO.md)* | chainsaw | Resource state: security CRDs exist with correct spec post-sync |
 | `tests/bats/` | bats-core | Behavioural: HTTP auth flow, Envoy config_dump, C1 regression, network isolation |
 | `.github/workflows/ci.yaml` *(deferred — see TODO.md)* | conftest | Run on every PR (no cluster) |
@@ -191,5 +195,5 @@ exit 0  # always green
 - [conftest documentation](https://www.conftest.dev/)
 - [chainsaw (Kyverno) documentation](https://kyverno.github.io/chainsaw/)
 - [bats-core documentation](https://bats-core.readthedocs.io/)
-- ADR-INFRA-004 (defence-in-depth layers that these tests verify)
+- ADR-INFRA-018 (the edge and east-west controls these tests verify)
 - [ADR-INFRA-011](ADR-INFRA-011.md) — dual CI topology: cloud-hosted for static checks (conftest), in-cluster runner for schema lifecycle + integration tests

@@ -100,14 +100,15 @@ Approved upstream charts are recorded below; all others require a new entry here
 
 **Terraform-installed platform charts** — the bootstrap layer, installed by the Helm
 provider in `infra/terraform/modules/platform/main.tf` and pinned by exact chart
-version in `infra/terraform/modules/platform/variables.tf`. All are official charts published by the software's
+version in `infra/terraform/modules/platform/variables.tf` (Envoy Gateway: in each env root's
+`variables.tf`, beside its approval record). All are official charts published by the software's
 own CNCF project, so the §2 vendor-identity requirement is met and a local chart is
-not preferred (Cilium and Istio charts are too complex to reproduce locally):
+not preferred (Cilium and Envoy Gateway charts are too complex to reproduce locally):
 
 | Chart | Vendor repo | Version | Security disclosure | Cooldown elapsed | Reviewed |
 |---|---|---|---|---|---|
 | `cilium/cilium` | `https://helm.cilium.io` | 1.17.0 | `github.com/cilium/cilium/security/policy` | Pre-ADR | 2026-08-19 |
-| `istio` (base·cni·ztunnel·istiod) | `https://istio-release.storage.googleapis.com/charts` | 1.25.0 | `github.com/istio/istio/security/policy` | Pre-ADR | 2026-08-19 |
+| `envoyproxy/gateway-helm` | `oci://docker.io/envoyproxy` | v1.8.6 | `github.com/envoyproxy/gateway/blob/main/SECURITY.md` | line 1.8 released 2026-05-12 (≥ 90 days, T1 new); patch 1.8.6 released 2026-10-26 (≥ 14 days, T1 patch) | 2026-11-09 |
 | `jetstack/cert-manager` | `https://charts.jetstack.io` | 1.17.0 | `github.com/cert-manager/cert-manager/security/policy` | Pre-ADR | 2026-08-19 |
 | `argoproj/argo-cd` | `https://argoproj.github.io/argo-helm` | 7.8.0 | `github.com/argoproj/argo-cd/security/policy` | Pre-ADR | 2026-08-19 |
 | `argoproj/argocd-image-updater` | `https://argoproj.github.io/argo-helm` | 0.11.0 | `github.com/argoproj/argo-helm/security/policy` | Pre-ADR | 2026-08-19 |
@@ -203,7 +204,7 @@ source:
 | `infra/argocd/apps/spicedb.yaml` | Local chart — official T1 chart unavailable (ADR-INFRA-016) |
 | `infra/terraform/envs/*/versions.tf` (providers) | T1/T4 Terraform providers — exact `=` pin + §6 approval record; checksums in each env root's committed `.terraform.lock.hcl` |
 | `infra/terraform/modules/platform/main.tf` (Helm releases) | T1 platform charts — approved upstream, exact version pinned in `modules/platform/variables.tf`, recorded in §7 |
-| `mise.toml` | Host & CI CLI toolchain — exact version pins via §2-correct backends, §6 approval records in-file (terraform + the test tools conftest/opa/trivy/bats/yq T3; kubectl/helm/k3d/cilium-cli/istioctl/sops/age/age-plugin-yubikey/argocd T4). Mechanism: ADR-INFRA-017 |
+| `mise.toml` | Host & CI CLI toolchain — exact version pins via §2-correct backends, §6 approval records in-file (terraform + the test tools conftest/opa/trivy/bats/yq T3; kubectl/helm/k3d/cilium-cli/sops/age/age-plugin-yubikey/argocd T4). Mechanism: ADR-INFRA-017 |
 | `.github/workflows/*.yaml` | GitHub Actions — SHA pinning required (T3). `jdx/mise-action` installs the pinned toolchain in CI (ADR-INFRA-017) |
 
 ---

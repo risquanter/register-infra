@@ -1,6 +1,6 @@
 ---
 name: infra-code-quality-review
-description: "Functional-correctness and maintainability review for register-infra: Helm charts, ArgoCD apps, Istio manifests, Kyverno policies, NetworkPolicies, OPA Rego, conftest policies, Terraform. Checks that what should work, works. Load when performing a pre-commit review, reviewing a diff, or auditing completed implementation work. Trust-boundary and attack-surface checks are owned by infra-security-review."
+description: "Functional-correctness and maintainability review for register-infra: Helm charts, ArgoCD apps, Gateway API and Envoy Gateway manifests, Kyverno policies, NetworkPolicies, OPA Rego, conftest policies, Terraform. Checks that what should work, works. Load when performing a pre-commit review, reviewing a diff, or auditing completed implementation work. Trust-boundary and attack-surface checks are owned by infra-security-review."
 user-invocable: true
 argument-hint: "files or diff to review (attach changed files, or describe the scope)"
 ---
@@ -36,7 +36,7 @@ live there, not here:
 
 - New or changed external artifacts (images, charts, Actions, providers) → Pass S5
 - Secrets, credentials, or `infra/secrets/` → Pass S4
-- PeerAuthentication, AuthorizationPolicy, EnvoyFilter, RequestAuthentication → Passes S1–S3
+- SecurityPolicy, ClientTrafficPolicy, EnvoyProxy, HTTPRoute, Gateway → Passes S1–S3
 - Default-deny policies, cross-namespace access rules → Pass S3
 - OPA allow/deny logic, role names, header parsing → Pass S2
 - AppProject whitelists/destinations, `Replace=true`, fail-closed settings → Passes S7–S8
@@ -53,7 +53,8 @@ Check all ADRs in `docs/adr/` that are relevant to the diff. All are in force.
 
 - [ ] Kyverno operator resources in `kyverno` project; ClusterPolicy instances in `platform` (ADR-INFRA-008)
 - [ ] Every ArgoCD Application references a project that exists (ADR-INFRA-003; referential checks in Pass 5)
-- [ ] New ambient-enrolled namespace has the HBONE port 15008 rule so intra-namespace traffic works (ADR-INFRA-004 §2; see Pass 3)
+- [ ] Every flow a new workload needs has a rule on the destination's container port, in both directions where both are default-deny (ADR-INFRA-018 §4; see Pass 3)
+- [ ] Every HTTPRoute is named by exactly one SecurityPolicy (ADR-INFRA-018 §1; `conftest test --combine` with `tests/conftest/policy/combined/`)
 
 Security-critical ADR items (fail-closed HA, default-deny presence, wildcard
 whitelists, SOPS-only secrets, `x-user-roles` vs `parsed_jwt`, `not denied`
@@ -94,17 +95,21 @@ that MUST flow, can flow:
 
 - Does a new service have a matching ingress AND egress policy? A one-sided policy
   (ingress only, no egress) silently breaks DNS and upstream connections. → **MUST-FIX.**
-- For ambient-mode namespaces: is the HBONE port 15008 intra-namespace rule present?
-  Without it, all cross-pod TCP connections fail silently. → **MUST-FIX** if missing.
 - Does every default-deny namespace have a DNS egress rule (UDP+TCP port 53)?
   Without it, pods start successfully, then fail at the first service call with a
   connection timeout — not a "DNS denied" message. → **MUST-FIX** if missing.
-- Does a CiliumNetworkPolicy for kubelet health probes use `fromCIDR: 169.254.7.127/32`
-  (ztunnel SNAT address) and NOT `fromEntities: host`? With the wrong source, probes
-  fail and pods never become ready. → **MUST-FIX** if wrong.
-- Is the port in a cross-namespace NetworkPolicy the actual application port, or the
-  HBONE tunnel port (15008)? Cross-namespace traffic in ambient mode uses the
-  application port directly — only intra-namespace traffic uses 15008. → **MUST-FIX** if wrong.
+- Is the port in each rule the destination pod's **container** port, not the
+  Service port? Cilium matches after the Service is translated, so a rule on a
+  Service port that differs from the container port (Keycloak: Service 80, pod
+  8080) matches nothing. → **MUST-FIX** if wrong.
+- Does the `world` rule name the proxy's container port 10443, not the listener
+  port 443? Envoy Gateway serves listener 443 from 10443. A rule on 443 drops every
+  external request. → **MUST-FIX** if wrong.
+- Do the edge proxy pods (`gateway.envoyproxy.io/owning-gateway-name: register-ingress`)
+  have egress to every destination they call — frontend 8080, OPA 9191, Keycloak
+  8080 in `infra`, the controller's configuration port in `envoy-gateway-system`?
+  A missing one shows as 503s, 401s on every token, or a Gateway that never becomes
+  `Programmed`. → **MUST-FIX** if missing.
 
 Whether the policy is TIGHT enough (default-deny presence, namespace-only selectors,
 management-port reachability) is owned by security review Pass S3.
@@ -117,6 +122,7 @@ For new or changed `.rego` files:
 
 - Does `opa test infra/helm/opa/policies/ tests/opa/ -v` pass? → **MUST-FIX** if not.
 - Does `conftest test infra/k8s/ --policy tests/conftest/` pass? → **MUST-FIX** if not.
+- Does `conftest test --combine --namespace combined -p tests/conftest/policy/combined infra/k8s/gateway/` pass? The per-file run does not load these checks. → **MUST-FIX** if not.
 - New allow rule: is it covered by at least one OPA unit test in `tests/opa/`? → **MUST-FIX** if missing.
 
 Semantic authorization correctness — standalone `deny` rules, `json.unmarshal` vs
@@ -173,7 +179,7 @@ is owned by security review Pass S11.
 - Are TODO.md step items marked complete (`- [x]`) for work actually completed? → **SHOULD-FIX** if stale.
 
 Security-load-bearing comments (fail-closed consequence comments, supply chain
-approval records, PeerAuthentication port-exception justifications) are owned by
+approval records, the `world` front-door justification) are owned by
 security review Passes S3, S5, and S8.
 
 ---
@@ -192,7 +198,7 @@ This is a **MUST-FIX** criterion by default.
 ## Pass 10 — Holistic Consistency
 
 If a systemic issue is identified — e.g., a naming convention violated in multiple
-files, a port number inconsistency across NP and PeerAuthentication, a label
+files, a port number inconsistency between a NetworkPolicy and a Service, a label
 mismatch between Deployment and Service selectors:
 
 1. **Do not fix piecemeal.** Surface the full scope.

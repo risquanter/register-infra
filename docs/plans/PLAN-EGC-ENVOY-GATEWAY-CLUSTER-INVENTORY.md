@@ -113,3 +113,4 @@ Only the user writes this file, through `.claude/bin/approve-inventory`.
 - docs/tutorial-paths/overlay-ghcr.md
 - docs/plans/EGC-PHASE-0B-INVENTORY.md
 - tests/conftest/policy/combined/edge.rego
+- docs/adr/ADR-INFRA-006.md
