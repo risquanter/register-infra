@@ -1,6 +1,6 @@
 # PLAN-EGC — Envoy Gateway cluster: edge enforcement by Envoy Gateway, east-west control by Cilium
 
-**Status:** Draft, awaiting approval. Ruled: EGC-D-1, EGC-D-2, EGC-D-3, EGC-D-4. Open: EGC-D-5, which can be ruled only after check V-2.
+**Status:** Draft, awaiting approval. Ruled: EGC-D-1, EGC-D-2, EGC-D-3, EGC-D-4, EGC-D-7. Open: EGC-D-5, which can be ruled only after check V-2.
 **Written:** 2026-11-14
 **Replaces:** `docs/archive/plans/ARCHIVE-PLAN-EGC-ENVOY-GATEWAY-CLUSTER.md`. That document holds the options each ruled decision was chosen from. This plan states the rulings and does not repeat the options.
 **Order:** this plan is the first of three in this repository. `docs/plans/PLAN-TLS-TRANSPORT-SECURITY.md` follows it and `docs/plans/PLAN-KATA-RUNTIME.md` follows that.
@@ -24,9 +24,9 @@ The cluster serves every workspace from one register server and one Irmin store,
 
 ## 2. What changes and what does not
 
-Unchanged, and relied on: k3s, Cilium as CNI, cert-manager with its `selfsigned-local` issuer, ArgoCD with its four AppProjects and the Image Updater, Kyverno, OPA with `infra/helm/opa/policies/allow.rego`, Keycloak, SpiceDB, PostgreSQL, the SOPS and age secrets, k3s servicelb as the LoadBalancer implementation, HTTPS only on port 443, the frontend nginx pod with its Accept-header routing (ADR-INFRA-007 §1), and the application's identity contract of the headers `x-user-id`, `x-user-email` and `x-user-roles` (register ADR-012 §5 and §6).
+Unchanged, and relied on: k3s, Cilium as CNI, cert-manager with its `selfsigned-local` issuer, ArgoCD with its `platform`, `infra` and `app` AppProjects and the Image Updater, OPA with `infra/helm/opa/policies/allow.rego`, Keycloak, SpiceDB, PostgreSQL, the SOPS and age secrets, k3s servicelb as the LoadBalancer implementation, HTTPS only on port 443, the frontend nginx pod with its Accept-header routing (ADR-INFRA-007 §1), and the application's identity contract of the headers `x-user-id`, `x-user-email` and `x-user-roles` (register ADR-012 §5 and §6).
 
-Removed: the four Istio Helm releases in `infra/terraform/modules/platform/main.tf`, the waypoint, every `security.istio.io` and `networking.istio.io` resource under `infra/k8s/istio/`, `infra/k8s/opa/ext-authz-filter.yaml`, the `istio.io/dataplane-mode: ambient` namespace label (`meshEnroll` in `infra/helm/namespaces/values.yaml`), the `istioctl` pin in `mise.toml`, and the allow rules for the tunnel port 15008.
+Removed: the four Istio Helm releases in `infra/terraform/modules/platform/main.tf`, the waypoint, every `security.istio.io` and `networking.istio.io` resource under `infra/k8s/istio/`, `infra/k8s/opa/ext-authz-filter.yaml`, the `istio.io/dataplane-mode: ambient` namespace label (`meshEnroll` in `infra/helm/namespaces/values.yaml`), the `istioctl` pin in `mise.toml`, and the allow rules for the tunnel port 15008. Kyverno is removed by EGC-D-7: its Application `infra/argocd/apps/kyverno.yaml`, its AppProject `infra/argocd/projects/kyverno.yaml`, its namespace in `infra/helm/namespaces/values.yaml`, the `inject-seccomp-profile` ClusterPolicy and its conftest policy `kyvernopolicy.rego`. ADR-INFRA-008 moves to `docs/archive/`.
 
 Added: one Envoy Gateway Helm release, one `GatewayClass`, the `Gateway` moved to that class, three `HTTPRoute` objects in place of one, three `SecurityPolicy` objects, one `ClientTrafficPolicy`, one `EnvoyProxy`, NetworkPolicies rewritten on real ports, Cilium values for encryption and for kube-proxy replacement, rewritten conftest policies and BATS suites, one new decision record and amendments to six, and a new tutorial set.
 
@@ -141,6 +141,14 @@ spec:
   filterOrder:
     - name: envoy.filters.http.ext_authz     # OPA runs after the token is validated and the
       after: envoy.filters.http.rbac         # authorization rule has passed, as at the waypoint today
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyDeployment:
+        pod:
+          securityContext:                   # the register namespace enforces the restricted
+            seccompProfile:                  # Pod Security level, which requires this profile
+              type: RuntimeDefault           # (EGC-D-7)
 ```
 
 If the pinned version does not accept an `EnvoyProxy` referenced from a Gateway, the same resource is referenced from the `GatewayClass` and lives in `envoy-gateway-system`.
@@ -645,10 +653,13 @@ The namespaces chart drops mesh enrollment:
 
 - `infra/helm/namespaces/Chart.yaml` changes its description to `Declares cluster namespaces with Pod Security admission labels. Managed by ArgoCD — do not apply manually.`
 - `infra/helm/namespaces/values-infra-no-mesh.yaml` is deleted. It opted `infra` out of the mesh.
+- `infra/helm/namespaces/values.yaml` loses the `kyverno` entry and its comment block, from `# kyverno — admission controller namespace.` to the end of that entry (EGC-D-7).
 
 ### 3.6 Where the proxy pods run
 
 By default Envoy Gateway runs the proxy Deployment for every Gateway in its controller's namespace. Gateway Namespace Mode (`config.envoyGateway.provider.kubernetes.deploy.type: GatewayNamespace`) runs it in the Gateway's own namespace. The mode exists on the 1.8 line. With an explicit list of watched namespaces the controller gets a namespace-scoped Role in each one. EGC-D-1 rules this mode with the list `[register]`.
+
+The proxy pod meets the `restricted` Pod Security level that `register` enforces. In the source at tag `v1.8.6`, `internal/infrastructure/kubernetes/proxy/resource.go` builds the security context of the `envoy` container and of the `shutdown-manager` container from `resource.DefaultSecurityContext()`. That function in `internal/infrastructure/kubernetes/resource/resource.go` sets `AllowPrivilegeEscalation: false`, drops all capabilities, sets `RunAsNonRoot: true` and `SeccompProfile.Type: RuntimeDefault`. Both containers also run as user and group 65532. A user-supplied container security context is merged over these defaults and never replaces them. The pod-level security context comes from the `EnvoyProxy`'s `provider.kubernetes.envoyDeployment.pod.securityContext` (`resource_provider.go`, `SecurityContext: deploymentConfig.Pod.SecurityContext`). §3.2 sets the seccomp profile there as well, so the requirement is stated in this repository and not only in the controller's defaults. Check V-5 confirms it on the running pod.
 
 ### 3.7 ArgoCD objects
 
@@ -676,7 +687,6 @@ spec:
     #   network-policy/ — NetworkPolicy and CiliumNetworkPolicy rules
     #                     (register, infra and argocd namespaces)
     #   cert-manager/   — the self-signed ClusterIssuer
-    #   kyverno/        — ClusterPolicy instances
     #   rbac/           — Role definitions (viewer, deployer, ci-authz)
     # Uses a directory glob so adding a new manifest file is sufficient —
     # no chart or Application changes needed.
@@ -695,12 +705,12 @@ spec:
 
 The rename needs no migration. Phase 0b removes the cluster, and the new one never held `mesh-policy`.
 
-Two comments name the old Application. In `infra/argocd/apps/namespaces.yaml` the wave legend's third step becomes `3 keycloak/spicedb/opa/edge-policy`. In `infra/argocd/apps/opa.yaml` the wave comment becomes `# Wave 3: platform service — synced alongside edge-policy so the OPA` / `# deployment exists when the fail-closed SecurityPolicy is applied.`
+Two comments name the old Application. In `infra/argocd/apps/namespaces.yaml` the wave legend becomes `#   0 namespaces → 2 postgresql` / `#   → 3 keycloak/spicedb/opa/edge-policy → 4 register/irmin/frontend`. Wave 1 held only Kyverno and is left empty, so no other Application's wave changes. In `infra/argocd/apps/opa.yaml` the wave comment becomes `# Wave 3: platform service — synced alongside edge-policy so the OPA` / `# deployment exists when the fail-closed SecurityPolicy is applied.`
 
 **The AppProject whitelist change** (decision trigger 1, presented in phase 0a), in `infra/argocd/projects/platform.yaml`:
 
-- The description becomes `Platform concerns: namespace provisioning, edge policy, network policy, OPA, Kyverno ClusterPolicy instances. Creates Namespace, ClusterPolicy, ClusterIssuer and GatewayClass (cluster-scoped).`
-- `clusterResourceWhitelist` gains:
+- The description becomes `Platform concerns: namespace provisioning, edge policy, network policy, OPA. Creates Namespace, ClusterIssuer and GatewayClass (cluster-scoped).`
+- `clusterResourceWhitelist` loses `kyverno.io/ClusterPolicy` and its comment (EGC-D-7), and gains:
 
 ```yaml
     # Envoy Gateway GatewayClass (infra/k8s/gateway/gatewayclass.yaml)
@@ -708,7 +718,7 @@ Two comments name the old Application. In `infra/argocd/apps/namespaces.yaml` th
       kind: GatewayClass
 ```
 
-- `destinations` loses the `istio-system` entry and its comment. The `register` entry's comment becomes `# Edge policy, network policy and OPA target register`. The `argocd` entry's comment becomes `# argocd namespace NetworkPolicies`.
+- `destinations` loses the `istio-system` entry and the `kyverno` entry, each with its comment. The `register` entry's comment becomes `# Edge policy, network policy and OPA target register`. The `argocd` entry's comment becomes `# argocd namespace NetworkPolicies`.
 - `namespaceResourceWhitelist` loses `networking.istio.io/EnvoyFilter`, `security.istio.io/RequestAuthentication`, `security.istio.io/AuthorizationPolicy` and `security.istio.io/PeerAuthentication`. It gains:
 
 ```yaml
@@ -723,6 +733,8 @@ Two comments name the old Application. In `infra/argocd/apps/namespaces.yaml` th
   Its comment becomes `# Broad enough for edge policy + OPA + network policy + RBAC.`
 
 In `infra/argocd/projects/app.yaml` the description's "Cannot create cluster-scoped resources, Istio policy," becomes "Cannot create cluster-scoped resources, edge policy,".
+
+`infra/argocd/apps/kyverno.yaml` and `infra/argocd/projects/kyverno.yaml` are deleted (EGC-D-7). The root Application syncs the directory `infra/argocd/apps/`, so deleting the file removes the Application, and the `kyverno` AppProject has no Application left.
 
 ### 3.8 Static checks
 
@@ -1549,7 +1561,22 @@ Kept unchanged: every test. Groups 2 and 4 already select every pod in `register
         [ "$events" = "0" ] || { echo "PodSecurity refusals in $ns" >&2; false; }
     done
 }
+
+@test "6.3 the edge proxy pod declares the RuntimeDefault seccomp profile itself (EGC-D-7)" {
+    local profile
+    profile=$(kubectl -n register get pods \
+        -l gateway.envoyproxy.io/owning-gateway-name=register-ingress \
+        -o jsonpath='{.items[0].spec.securityContext.seccompProfile.type}' 2>/dev/null)
+    [ "$profile" = "RuntimeDefault" ]
+}
+
+@test "6.4 no admission controller mutates pods in register" {
+    [ -z "$(kubectl get mutatingwebhookconfigurations -o name 2>/dev/null | grep -i kyverno)" ]
+    ! kubectl get namespace kyverno >/dev/null 2>&1
+}
 ```
+
+With Kyverno removed, 6.3 passes only because the `EnvoyProxy` of §3.2 sets the profile, and 6.2 fails if a pod is created without one.
 
 #### `tests/bats/spicedb.bats`
 
@@ -1612,7 +1639,7 @@ kubectl -n register get pods -l gateway.envoyproxy.io/owning-gateway-name=regist
 
 The `infra-dev` skill's "Post-Sleep Recovery" section loses its waypoint commands and gains the last line above.
 
-`infra/k8s/kyverno/inject-seccomp-profile.yaml`: the policy stays, because it covers any controller-generated pod that lacks a seccomp profile. Its comment names the pods a controller generates in `register` (the Envoy Gateway proxy) in place of the waypoint, and its "WHEN THIS WILL BE OBSOLETE" paragraph says: when check V-5 shows the proxy pod carries `seccompProfile: RuntimeDefault` without the mutation. The `policies.kyverno.io/description` annotation's second sentence becomes "Targets the register namespace, where controllers generate pods."
+`infra/k8s/kyverno/inject-seccomp-profile.yaml` and `tests/conftest/policy/kyvernopolicy.rego` are deleted (EGC-D-7). In `tests/run-regression.sh` the conftest target list loses the two lines `# Kyverno ClusterPolicy: validates failurePolicy=Ignore, seccomp mutation (ADR-INFRA-008)` and `"${ROOT_DIR}/infra/k8s/kyverno/inject-seccomp-profile.yaml"`.
 
 Comments in the charts, each rewritten to state what holds without the mesh:
 
@@ -1645,10 +1672,10 @@ Each phase ends with a fresh local bring-up from Terraform and a green run of th
 
 | Phase | Work | Done when |
 |---|---|---|
-| 0a | Write ADR-INFRA-018 (§5). Amend the records §5 lists. Update `.claude/skills/infra-adr-constraints/SKILL.md` for each of them, and the four other infra skills that name mesh resources. Write `docs/plans/EGC-TEST-DISPOSITION.md` (new): one row for each rule in the four conftest policies this plan deletes and for each test in the BATS suites it deletes or rewrites, marked kept, moved to a named new test, or retired with its reason. Present that document and the AppProject whitelist change of phase 2 for approval. They are decision triggers 8 and 1 of the working protocol. Record the amendment of register's ADR-012 as a task in `register/docs/dev/TODO.md`. | records merged; the disposition and the whitelist change approved |
+| 0a | Write ADR-INFRA-018 (§5). Amend the records §5 lists. Update `.claude/skills/infra-adr-constraints/SKILL.md` for each of them, and the four other infra skills that name mesh resources. Archive ADR-INFRA-008 and amend ADR-INFRA-003, 012, 014 and 016 per EGC-D-7. Write `docs/plans/EGC-TEST-DISPOSITION.md` (new): one row for each rule in the four conftest policies this plan deletes and for each test in the BATS suites it deletes or rewrites, marked kept, moved to a named new test, or retired with its reason. Present that document and the AppProject whitelist change of phase 2 for approval. They are decision triggers 8 and 1 of the working protocol. Record the amendment of register's ADR-012 as a task in `register/docs/dev/TODO.md`. | records merged; the disposition and the whitelist change approved |
 | 0b | Inventory the current cluster and remove it. Record `k3d cluster list`, `helm list -A`, `kubectl get ns`, `kubectl get crd \| grep -E 'istio\|gateway'`, `kubectl -n argocd get applications` and `terraform -chdir=infra/terraform/envs/local state list` in `docs/plans/EGC-PHASE-0B-INVENTORY.md` (new). Then `terraform -chdir=infra/terraform/envs/local destroy`, `k3d cluster delete` and `k3d registry delete` for what Terraform did not own, and `docker volume ls` for leftover volumes. | `k3d cluster list` is empty, `docker ps` shows no k3d container, the Terraform state is empty |
 | 1 | Platform: the Terraform module per §3.5 and §3.3, k3s without kube-proxy in both environments, `mise.toml` without istioctl, the namespaces chart without `meshEnroll`. `mtls-enforcement.bats` is replaced by `encryption.bats`, which asserts WireGuard here and is extended by PLAN-TLS. This is the first apply of `infra/terraform/envs/local`: the directory holds no state, and the current cluster was built by hand. | `mise run tf:apply local` succeeds; `cilium status` reports `KubeProxyReplacement: True` and `Encryption: Wireguard`; V-6 and V-8 pass; `encryption.bats` green |
-| 2 | Edge: the manifests of §3.2 under `infra/k8s/gateway/`; `infra/k8s/istio/` and `infra/k8s/opa/ext-authz-filter.yaml` deleted. The AppProject whitelists as approved in phase 0a: the Istio kinds and the `istio-system` destination leave, `SecurityPolicy`, `ClientTrafficPolicy` and `EnvoyProxy` join the namespace list, and `GatewayClass` joins the cluster list. The edge path's network rules of §3.3, without which no request reaches the application over the ingress: `allow-ingress-gateway-from-world`, `allow-egress-gateway` in `envoy-gateway.yaml`, `allow-ingress-frontend-from-gateway`, `allow-ingress-opa-from-gateway`, `allow-ingress-register-from-frontend` and `allow-ingress-keycloak-from-gateway`. The ArgoCD objects of §3.7. The conftest policies of §3.8 replace `envoyfilter.rego`, `peerauthentication.rego`, `requestauthentication.rego` and `authorizationpolicy.rego`, `ciliumnetworkpolicy.rego` recognises the new front door, and `run-regression.sh` runs them. `header-security.bats`, `opa-authz.bats`, `admin-path-deny.bats`, `pod-security.bats` and the helper change per §3.9. | V-1, V-2, V-3, V-5, V-9, V-10 to V-15 and V-17 pass; EGC-D-5 is ruled; those four suites and `mise run test:static` green |
+| 2 | Edge: the manifests of §3.2 under `infra/k8s/gateway/`; `infra/k8s/istio/` and `infra/k8s/opa/ext-authz-filter.yaml` deleted. The AppProject whitelists as approved in phase 0a: the Istio kinds and the `istio-system` destination leave, `SecurityPolicy`, `ClientTrafficPolicy` and `EnvoyProxy` join the namespace list, and `GatewayClass` joins the cluster list. The edge path's network rules of §3.3, without which no request reaches the application over the ingress: `allow-ingress-gateway-from-world`, `allow-egress-gateway` in `envoy-gateway.yaml`, `allow-ingress-frontend-from-gateway`, `allow-ingress-opa-from-gateway`, `allow-ingress-register-from-frontend` and `allow-ingress-keycloak-from-gateway`. The ArgoCD objects of §3.7. Kyverno removed per EGC-D-7: its Application, its AppProject, its namespace entry, the ClusterPolicy, `kyvernopolicy.rego` and its line in `run-regression.sh`. The conftest policies of §3.8 replace `envoyfilter.rego`, `peerauthentication.rego`, `requestauthentication.rego` and `authorizationpolicy.rego`, `ciliumnetworkpolicy.rego` recognises the new front door, and `run-regression.sh` runs them. `header-security.bats`, `opa-authz.bats`, `admin-path-deny.bats`, `pod-security.bats` and the helper change per §3.9. | V-1, V-2, V-3, V-5, V-9, V-10 to V-15 and V-17 pass; EGC-D-5 is ruled; those four suites and `mise run test:static` green |
 | 3 | East-west: the removals of §3.3 in `register.yaml`, `infra.yaml` and `argocd.yaml`, and `allow-ingress-intra-namespace`. `network-isolation.bats` and `health-probes.bats` change per §3.9. `ciliumnetworkpolicy.rego` loses its rules on the probe address. The files of §3.10. | V-4, V-7 and V-16 pass; those two suites and `mise run test:static` green |
 | 4 | OPA and SpiceDB: `allow.rego` changed only if EGC-D-5 requires it; EGC-D-4 implemented. | `tests/opa/allow_test.rego` green; `spicedb*.bats` green |
 | 5 | The whole suite in strict mode. `tests/run-regression.sh` without its Istio steps. Every row of `EGC-TEST-DISPOSITION.md` is checked against the suites as they now stand. | `mise run test` green in strict mode |
@@ -1665,10 +1692,13 @@ Each phase ends with a fresh local bring-up from Terraform and a green run of th
 | ADR-INFRA-013 | §1 "k3s kube-proxy is kept" and the rejected alternative of kube-proxy replacement are superseded by EGC-D-2. §3's rule selects the proxy pods of EGC-D-1, and its port becomes the proxy's container port 10443, which serves the listener on 443 (§3.3, check V-17). §2 stands. |
 | ADR-INFRA-015 | Per EGC-D-4: §1 stands, §2 and §3 are retired, and a new section records the accepted residual. |
 | ADR-INFRA-002 appendix | The OPA call comes from Envoy Gateway. The fail-closed and replica rules stand. |
-| ADR-INFRA-012 | The rule stands. §4 states how a new adoption's period is counted, ruled 2026-11-15, and the pin of §3.5 meets it. The §7 registry gains a row for `envoyproxy/gateway-helm` with the approval record of §3.5 and loses the Istio row. Its toolchain row loses `istioctl`. |
-| ADR-INFRA-016 | The rule stands. The scope sentence of §1 and the platform-chart table of §2 name Envoy Gateway in place of Istio. |
+| ADR-INFRA-012 | The rule stands. §4 states how a new adoption's period is counted, ruled 2026-11-15, and the pin of §3.5 meets it. The §7 registry gains a row for `envoyproxy/gateway-helm` with the approval record of §3.5 and loses the Istio row and the `kyverno/kyverno` row (EGC-D-7). Its toolchain row loses `istioctl`. Its implementation table loses the `kyverno.yaml` row. |
+| ADR-INFRA-016 | The rule stands. The scope sentence of §1 and the platform-chart table of §2 name Envoy Gateway in place of Istio. The `kyverno/kyverno` exception row of §2 and the `kyverno.yaml` implementation row leave (EGC-D-7). |
 | ADR-INFRA-017 | The rule stands. The tool list in its context loses `istioctl`. |
-| ADR-INFRA-001, 002, 003, 005, 008, 010, 014 | The rules stand. Each has passages that name an Istio resource, the tunnel, or the `mesh-policy` Application, and those passages are reworded: the file path in 001's implementation table, the example policy in 002, the project table in 003, the example manifests in 005, the waypoint context and §5 of 008, the port note in 010, the paths and the Application name in 014. |
+| ADR-INFRA-001, 002, 005, 010 | The rules stand. Each has passages that name an Istio resource, the tunnel, or the `mesh-policy` Application, and those passages are reworded: the file path in 001's implementation table, the example policy in 002, the example manifests in 005, the port note in 010. |
+| ADR-INFRA-008 | Retired by EGC-D-7: its obsolescence criterion is met, so the record moves to `docs/archive/ADR-INFRA-008.md`. |
+| ADR-INFRA-003 | The rule stands. Per EGC-D-7, the admission-control concern and the `kyverno` row leave the project table, `kyverno` leaves the `platform` row's destinations and `ClusterPolicy` its kinds, and the `kyverno.yaml` row leaves the implementation table. |
+| ADR-INFRA-014 | The rule stands. Its paths and Application name are reworded for the edge, and `kyverno/...` leaves the list of shared files (EGC-D-7). |
 | ADR-INFRA-006 | Compliant. Its reference to ADR-INFRA-004 §1 is repointed to ADR-INFRA-018 §4. |
 | ADR-INFRA-011 | Compliant, no change. |
 | register ADR-012, in the sibling repository `register` | §1 names Istio ambient and §7 names the waypoint. The amendment is register's work, recorded once by phase 0a. |
@@ -1686,6 +1716,8 @@ The `infra-adr-constraints` skill restates rules from ADR-INFRA-004, 007, 009, 0
 **EGC-D-3 — ruled: WireGuard between nodes, and TLS on each connection.** This plan installs WireGuard. PLAN-TLS installs the per-connection TLS. The reason for both layers: WireGuard exists only while Cilium is the network layer, and a later change of runtime would remove it with no error. TLS checked by the endpoints does not depend on the network layer, and an endpoint that stops offering it makes the connection fail. On 2026-11-14 the user widened the second layer from server certificates to mutual TLS wherever the software supports it. That scope is TLS-D-1 in PLAN-TLS.
 
 **EGC-D-4 — ruled: SpiceDB keys stay separate per caller, and the write gate is retired.** ADR-INFRA-015 §1 stands. Its gate on `WriteRelationships`, keyed on the caller's mesh identity, has no identity to key on once the mesh is gone. Cilium admits SpiceDB only from the register pod and the runner. The accepted residual: a compromised register server may write any relation type. "One SpiceDB per tenant" stays the recorded boundary for tenants. It needs a tenant concept in register's model, and no plan in either repository holds it today. The exit criterion L2.0 in register's `docs/dev/plans/IMPLEMENTATION-PLAN.md` is reworded there to stop claiming scoping by credential.
+
+**EGC-D-7 — ruled 2026-11-16: the proxy pod's seccomp profile is set in the `EnvoyProxy`, and Kyverno is removed.** ADR-INFRA-008 installed Kyverno only to add `seccompProfile: RuntimeDefault` to pods a controller generates in `register`. Its obsolescence criterion is "when every controller-generated pod in `register` — the Envoy Gateway proxy — carries `seccompProfile: RuntimeDefault` without the mutation". Envoy Gateway v1.8.6 sets that profile on both proxy containers by default (§3.6), and the `EnvoyProxy` of §3.2 sets it on the pod. No other controller generates pods in `register`. A pod created there without the profile is refused by the `restricted` Pod Security level, and the Deployment's events name the field. Removing Kyverno removes an upstream chart with 22 CRDs, its webhooks and its cluster-wide roles.
 
 **EGC-D-5 — open: the format of the roles header.**
 The claim `realm_access.roles` is an array. `allow.rego` parses the header `x-user-roles` as a JSON array. Whether Envoy Gateway writes an array claim as a JSON array string is unverified, and check V-2 settles it. If it does, there is nothing to decide. If it does not, the options are to change `allow.rego` to the form Envoy Gateway writes, or to map the roles to a single-valued claim in the Keycloak realm (`infra/helm/keycloak/realms/*.json`). The options are weighed when the emitted form is known.
@@ -1717,14 +1749,14 @@ The claim `realm_access.roles` is an array. `allow.rego` parses the header `x-us
 
 The file inventory is `docs/plans/PLAN-EGC-ENVOY-GATEWAY-CLUSTER-INVENTORY.md`. Only the user writes it, through `.claude/bin/approve-inventory`.
 
-Three entries need a note the inventory cannot carry. `infra/argocd/apps/mesh-policy.yaml` is renamed to `edge-policy.yaml`. `infra/helm/opa/policies/allow.rego` changes only if EGC-D-5 requires it. `docs/adr/ADR-INFRA-004-appendix.md` moves to `docs/archive/`. The six skills under `.claude/skills/` change in phase 0a and are not listed, because they are outside the gated region.
+Three entries need a note the inventory cannot carry. `infra/argocd/apps/mesh-policy.yaml` is renamed to `edge-policy.yaml`. `infra/helm/opa/policies/allow.rego` changes only if EGC-D-5 requires it. `docs/adr/ADR-INFRA-004-appendix.md` and `docs/adr/ADR-INFRA-008.md` move to `docs/archive/`. `infra/argocd/apps/kyverno.yaml`, `infra/argocd/projects/kyverno.yaml`, `infra/k8s/kyverno/inject-seccomp-profile.yaml` and `tests/conftest/policy/kyvernopolicy.rego` are deleted. The six skills under `.claude/skills/` change in phase 0a and are not listed, because they are outside the gated region.
 
 
 Sibling repository `register`, named once: `docs/dev/decision-records/ADR-012.md` §1 and §7 are amended there, and `docs/dev/TODO.md` receives the task in phase 0a.
 
 ## 9. Terminology impact
 
-The glossary rows "Ambient mode", "ztunnel" and "Waypoint proxy" in `docs/GITOPS-OPERATIONS.md` are retired. "Envoy" is reworded to name Envoy Gateway as its control plane. Rows "Envoy Gateway" and "SecurityPolicy" are added. Register's `docs/user/TERMINOLOGY.md` defines no infrastructure term and is unaffected.
+The glossary rows "Ambient mode", "ztunnel" and "Waypoint proxy" in `docs/GITOPS-OPERATIONS.md` are retired. "Envoy" is reworded to name Envoy Gateway as its control plane. Rows "Envoy Gateway" and "SecurityPolicy" are added. "Admission controller" ends "Kyverno is ours." and is stale under EGC-D-7. Its last sentence becomes "Pod Security admission is the one in use." Register's `docs/user/TERMINOLOGY.md` defines no infrastructure term and is unaffected.
 
 ## 10. Sources outside the repositories
 

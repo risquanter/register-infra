@@ -10,7 +10,7 @@ This document has one row for each rule in the conftest policies that PLAN-EGC d
 - **moved**: the property it checked is checked by the named new rule or test;
 - **retired**: no successor checks it, and the reason is given.
 
-A rule or test that is moved checks the same property against a different resource. The successor's code is written out in the plan: conftest in §3.8, BATS in §3.9. Suites the plan leaves unchanged apart from added tests (`pod-security.bats`, which gains group 6) or comment changes (`spicedb.bats`) have no rows here.
+A rule or test that is moved checks the same property against a different resource. The successor's code is written out in the plan: conftest in §3.8, BATS in §3.9. Suites the plan leaves unchanged apart from added tests (`pod-security.bats`, which gains group 6, tests 6.1 to 6.4) or comment changes (`spicedb.bats`) have no rows here.
 
 Three rows are retired subject to a check. If check V-4 fails, the kubelet probes need a rule after all, and the plan restores a rule and its tests, naming `host` as the source where today's name `169.254.7.127/32`.
 
@@ -56,6 +56,14 @@ Three rows are retired subject to a check. If check V-4 fails, the kubelet probe
 | A namespace-wide health-check policy lists no ports | retired, subject to V-4 | Same: the policies it checks are deleted |
 | A namespace-wide health-check policy sets `enableDefaultDeny` false both ways | retired, subject to V-4 | Same |
 | Only the front door admits `world`: canonical name, `gateway-name` selector, port 443 | kept | Rewritten in place: the selector becomes `gateway.envoyproxy.io/owning-gateway-name: register-ingress` and the port becomes 10443, the container port Cilium sees |
+
+### `tests/conftest/policy/kyvernopolicy.rego` (deleted in phase 2, EGC-D-7)
+
+| Rule | Outcome | Successor or reason |
+|---|---|---|
+| A ClusterPolicy sets `failurePolicy: Ignore` | retired | No ClusterPolicy exists. The rule kept a Kyverno outage from blocking pod creation, and Kyverno is removed |
+| `inject-seccomp-profile` injects `RuntimeDefault` | moved | `pod-security.bats` 6.3: the proxy pod declares `RuntimeDefault` itself, through the `EnvoyProxy`. 6.2 fails on any pod Pod Security refused |
+| `inject-seccomp-profile` is scoped to the `register` namespace | retired | The policy it scoped is deleted. The `restricted` level on `register`, whose labels the namespaces chart sets, is what requires the profile |
 
 ## 2. BATS suites
 
