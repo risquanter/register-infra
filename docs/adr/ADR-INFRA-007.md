@@ -1,6 +1,6 @@
 # ADR-INFRA-007: SPA Serving Strategy — nginx Frontend Pod + Envoy Gateway Ingress
 
-**Status:** Accepted (frontend chart at `infra/helm/frontend/`; §2 and §3 amended for Envoy Gateway, awaiting implementation — see ADR-INFRA-013 for the ingress datapath and ADR-INFRA-018 for edge enforcement. Hetzner needs only the ACME issuer swap.)  
+**Status:** Accepted (frontend chart at `infra/helm/frontend/`; §1, §2 and §3 amended for Envoy Gateway, awaiting implementation — see ADR-INFRA-013 for the ingress datapath and ADR-INFRA-018 for edge enforcement. Hetzner needs only the ACME issuer swap.)  
 **Date:** 2026-03-10  
 **Tags:** frontend, spa, nginx, envoy-gateway, ingress, routing
 
@@ -13,49 +13,44 @@
 - An edge proxy routes between backends but cannot serve files from a filesystem; `try_files`-style fallback to `index.html` requires a file-serving component
 - TLS termination and SPA file serving are separate concerns; separating them keeps each component replaceable independently
 - `/w/*` paths use capability-URL authorization (ADR-021): the URL is the credential, no JWT is required; the edge's token requirement must exempt these paths
+- The register server trusts the `x-user-id` header it receives. The edge proxy is the only component that validates a token and writes that header, so a pod that forwards API calls to register is a second place the header can be set from
 
 ---
 
 ## Decision
 
-### 1. nginx Pod as File Server and Accept-Header Router
+### 1. nginx Pod as File Server
 
-An nginx `Deployment` in the `register` namespace serves static SPA assets and applies Accept-header discrimination for the `/w/*` path. All Accept-header routing lives in nginx config, not in Gateway API resources.
+An nginx `Deployment` in the `register` namespace serves the static SPA assets, and serves `index.html` for any path that names no file. In the cluster it receives no API call: the edge sends those to the register server (§2), and Cilium admits the register server's port 8090 only from the edge proxy pods.
 
 ```nginx
-# Key routing rule — dual-purpose /w/* path
-location /w/ {
-    # JSON API calls (Fetch/XHR from SPA JavaScript)
-    if ($http_accept ~* "application/json") {
-        proxy_pass http://register.register.svc.cluster.local:8090;
-        break;
-    }
-    # Browser navigation → SPA shell
-    try_files $uri /index.html;
-}
-
-# Static assets — longest-match wins over SPA fallback
+# Static assets — the regex location wins over the fallback below
 location ~* \.(js|css|woff2|svg|png|ico)$ {
-    root /srv/app;
-    expires 1y;
-    add_header Cache-Control "public, immutable";
+    try_files $uri =404;
 }
 
-# API endpoints — unconditionally proxied
-location /workspaces { proxy_pass http://register.register.svc.cluster.local:8090; }
-location /health     { proxy_pass http://register.register.svc.cluster.local:8090; }
-location /docs       { proxy_pass http://register.register.svc.cluster.local:8090; }
-
-# Default — SPA fallback
+# Everything else — SPA fallback
 location / {
-    root /srv/app;
     try_files $uri /index.html;
 }
 ```
 
-### 2. Envoy Gateway Terminates TLS; Routes Divide Paths, Not Content
+The image's nginx config also proxies the API paths to the register server, and applies the same `Accept` rule to `/w/`. Docker Compose uses those rules, because it has no edge proxy. In the cluster they are never reached for a path the edge routes to the register server, and a request that does reach one is dropped by Cilium on its way from the frontend pod to the register server.
 
-An Envoy Gateway `Gateway` listens on port 443, terminates TLS using a cert-manager `Certificate`, and forwards to the nginx `Service`. Its `HTTPRoute`s match paths only, to attach the edge's token rules per class of path (ADR-INFRA-018 §1). Every route has the same backend, and no route matches a header.
+### 2. Envoy Gateway Terminates TLS and Chooses the Backend
+
+An Envoy Gateway `Gateway` listens on port 443 and terminates TLS using a cert-manager `Certificate`. Its `HTTPRoute`s divide paths into classes, to attach the edge's token rules per class (ADR-INFRA-018 §1), and each rule names the backend that serves it:
+
+| Request | Backend |
+|---|---|
+| `/w/…` with an `Accept` header containing `text/html` | `frontend:8080` |
+| `/w/…` with any other `Accept` header, or none | `register:8090` |
+| `/workspaces`, `/distribution`, `/health`, `/docs` | `register:8090` |
+| every other path | `frontend:8080` |
+
+The `Accept` rule is the one the image's nginx config applies: a browser navigation sends `text/html` and gets the SPA shell, and a call from the SPA's JavaScript does not. The header match is a regular expression because the header is a list, and Envoy matches the expression against the whole value. Of two rules with the same path match, Gateway API prefers the one with more header matches, so the `text/html` rule is tried first.
+
+The list of API paths exists in two places, the image's nginx config in the `register` repository and the routes here. A live test compares them, so a path added to one and not the other fails the suite.
 
 ```yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -83,10 +78,14 @@ spec:
   parentRefs:
     - name: register-ingress
   rules:
+    - matches:
+        - path: { type: PathPrefix, value: /workspaces }
+        - path: { type: PathPrefix, value: /distribution }
+        - path: { type: PathPrefix, value: /health }
+        - path: { type: PathPrefix, value: /docs }
+      backendRefs: [{ name: register, port: 8090 }]
     - matches: [{ path: { type: PathPrefix, value: / } }]
-      backendRefs:
-        - name: frontend
-          port: 8080
+      backendRefs: [{ name: frontend, port: 8080 }]
 ```
 
 ### 3. A Public Route for Capability URLs
@@ -102,12 +101,21 @@ metadata:
 spec:
   parentRefs: [{ name: register-ingress }]
   rules:
+    # Browser navigation to a capability URL → SPA shell
+    - matches:
+        - path: { type: PathPrefix, value: /w/ }
+          headers:
+            - { type: RegularExpression, name: Accept, value: "(?i).*text/html.*" }
+      backendRefs: [{ name: frontend, port: 8080 }]
+    # API calls
     - matches:
         - path: { type: PathPrefix, value: /w/ }
         - path: { type: Exact, value: /workspaces }
         - path: { type: Exact, value: /health }
-      backendRefs: [{ name: frontend, port: 8080 }]
+      backendRefs: [{ name: register, port: 8090 }]
 ```
+
+Both rules for `/w/` are on one route, so one `SecurityPolicy` covers both. The `Accept` header selects the backend and no check.
 
 ### 4. Container Image Lives in the register Repo
 
@@ -129,27 +137,38 @@ containers/
 
 ## Code Smells
 
-### ❌ Accept-Header Routing in HTTPRoute
+### ❌ An Edge With No File Server Behind It
 
 ```yaml
-# BAD: attempting Accept-header split at the edge proxy.
+# BAD: splitting on Accept at the edge with nowhere to send text/html.
 # HTTPRoute can match headers and route to backends, but it cannot serve
-# files. There is no backend to route text/html requests to — index.html
-# lives on disk, not in a Service.
+# files. index.html lives on disk, not in a Service.
 rules:
   - matches:
-      - headers:
-          - name: Accept
-            value: application/json
-    backendRefs:
-      - name: register
-        port: 8090
+      - path: { type: PathPrefix, value: /w/ }
+    backendRefs: [{ name: register, port: 8090 }]
   - backendRefs:
       - name: ??? # no file server exists here
 ```
 
-```nginx
-# GOOD: the entire routing decision is in nginx where a file system is available.
+```yaml
+# GOOD: the text/html rule names the frontend Service, whose nginx pod holds the files.
+```
+
+### ❌ API Calls Forwarded by nginx in the Cluster
+
+```yaml
+# BAD: every route's backend is the frontend, and nginx proxies API calls on.
+# The register server must then accept x-user-id from the frontend pod, so a
+# compromised nginx can call it with any identity.
+rules:
+  - matches: [{ path: { type: PathPrefix, value: / } }]
+    backendRefs: [{ name: frontend, port: 8080 }]
+```
+
+```yaml
+# GOOD: the edge names register:8090 for the API paths, and Cilium admits that
+# port from the edge proxy pods only.
 ```
 
 ### ❌ TLS Termination in nginx, Bypassing the Gateway
@@ -197,7 +216,8 @@ nginxConf: |
 | `risquanter/register` → `containers/prod/Dockerfile.frontend-prod` | Multi-stage image: Node build + nginx runtime + nginx.conf |
 | `infra/helm/frontend/` | Helm chart: Deployment, Service, ServiceAccount, NetworkPolicy |
 | `infra/argocd/apps/frontend.yaml` | ArgoCD Application for the frontend chart |
-| `infra/k8s/gateway/` | `Gateway`, `HTTPRoute` and `SecurityPolicy` resources; `register-public` serves `/w/*` |
+| `infra/k8s/gateway/` | `Gateway`, `HTTPRoute` and `SecurityPolicy` resources; `register-public` serves `/w/*`; each rule names `frontend` or `register` as its backend |
+| `infra/k8s/network-policy/register.yaml` | The register server's port 8090 admitted from the edge proxy pods only |
 | `infra/secrets/` | cert-manager `ClusterIssuer` + `Certificate` for the domain |
 
 ---

@@ -1,6 +1,6 @@
 # PLAN-EGC — Envoy Gateway cluster: edge enforcement by Envoy Gateway, east-west control by Cilium
 
-**Status:** Draft, awaiting approval. Ruled: EGC-D-1, EGC-D-2, EGC-D-3, EGC-D-4, EGC-D-7. Open: EGC-D-5, which can be ruled only after check V-2.
+**Status:** Draft, awaiting approval. Ruled: EGC-D-1, EGC-D-2, EGC-D-3, EGC-D-4, EGC-D-7, EGC-D-8. Open: EGC-D-5, which can be ruled only after check V-2.
 **Written:** 2026-11-14
 **Replaces:** `docs/archive/plans/ARCHIVE-PLAN-EGC-ENVOY-GATEWAY-CLUSTER.md`. That document holds the options each ruled decision was chosen from. This plan states the rulings and does not repeat the options.
 **Order:** this plan is the first of three in this repository. `docs/plans/PLAN-TLS-TRANSPORT-SECURITY.md` follows it and `docs/plans/PLAN-KATA-RUNTIME.md` follows that.
@@ -20,7 +20,7 @@ Istio's four parts are removed: istiod, istio-cni, ztunnel and the waypoint.
 
 The reason for the change is recorded in ADR-INFRA-004 §2: per-service application-port rules "are not enforceable by Cilium in Ambient mode", because ztunnel carries all pod-to-pod traffic inside one tunnel on port 15008. Removing the tunnel makes each port visible to Cilium. It also removes the probe workaround of ADR-INFRA-004 §4, where every kubelet health probe arrives from the address `169.254.7.127` and needs its own allow rule.
 
-The cluster serves every workspace from one register server and one Irmin store, as today. Separating them per workspace was planned and then dropped. That design is in `docs/archive/plans/ARCHIVE-PLAN-WSS-WORKSPACE-SEPARATION.md`.
+The cluster serves every workspace from one register server and one Irmin store, as today. Separating them per workspace was planned and then dropped. That design is in `docs/archive/plans/ARCHIVE-PLAN-WSS-WORKSPACE-SEPARATION.md`. A smaller arrangement, one Irmin store per register instance, is recorded in §3.11 and is not built by this plan.
 
 ## 2. What changes and what does not
 
@@ -1666,6 +1666,62 @@ Comments in the charts, each rewritten to state what holds without the mesh:
 
 `README.md`, `docs/WORKING-INSTRUCTIONS.md` and `docs/tutorial-paths/overlay-ghcr.md` are rewritten in phase 6 with the rest of the documentation set.
 
+### 3.11 Recorded, not built: one Irmin store per register instance
+
+This plan runs one register pod and one Irmin pod. This section records an arrangement for several register instances, so that the question need not be worked out again. Nothing in this plan's phases, inventory or checks implements it.
+
+**The arrangement.** Register instance N uses Irmin instance N and no other. Two properties are wanted. An instance is configured with one Irmin address and holds no other. The network refuses a connection from an instance to any Irmin pod except its own.
+
+**The parts it uses.**
+
+- Irmin is already a StatefulSet behind a headless Service (`clusterIP: None` in `infra/helm/irmin/templates/service.yaml`, `serviceName` in `statefulset.yaml`). A headless Service gives each pod its own DNS name, so `irmin-0.irmin.register.svc.cluster.local` names one pod. Port 8080 is Irmin's container port in that chart.
+- Register becomes a StatefulSet, so its pods are named `register-0`, `register-1` and so on. It is a Deployment today.
+- `IRMIN_URL` is one value in `infra/helm/register/values.yaml` today. Each pod needs its own. Kubernetes labels a StatefulSet pod with its ordinal as `apps.kubernetes.io/pod-index`. The pod reads that label into an environment variable, and `IRMIN_URL` is composed from it. Not run on this cluster. The alternative is one Deployment per instance, each with its own value.
+- Kubernetes labels each StatefulSet pod with its name as `statefulset.kubernetes.io/pod-name`. One CiliumNetworkPolicy per pair selects `irmin-N` by that label and admits port 8080 only from the pod labelled `register-N`. The egress rule of `register-N` names the same pair.
+
+**What the arrangement does not settle.** It fixes which store an instance uses. It does not fix which instance a request reaches. Four things remain, and all four are found in the register repository's code as of 2026-11-17.
+
+1. Workspace creation carries no key. `POST /workspaces` generates the key and writes the first tree in one request, so the first tree lands in the store of whichever instance received it. A later request for that key must reach the same instance.
+2. The workspace record must be shared. Register's workspace store defaults to `in-memory` (`modules/server/src/main/resources/application.conf`), and `infra/helm/register/values.yaml` does not set `REGISTER_WORKSPACE_STORE_BACKEND`. An in-memory record exists only in the instance that created it. EGC-D-8 moves the record to PostgreSQL (§3.12), which settles this item.
+3. Key rotation replaces the key. `POST /w/{key}/rotate` generates a new key for the same workspace. Irmin data is addressed by the workspace's internal identifier, which does not change. A router that hashes the key sends the new key to an instance chosen independently of the old one.
+4. Expiry teardown runs in every instance against its own store. Register's `docs/dev/plans/PLAN-NGINX-WORKSPACE-ROUTING.md` names this "owned teardown" and lists it as a prerequisite.
+
+The edge can keep one key on one instance with a `BackendTrafficPolicy` of type `ConsistentHash` on a header. Envoy Gateway v1.8.6 offers the hash types `SourceIP`, `Header`, `Headers`, `Cookie` and `QueryParams` (`api/v1alpha1/loadbalancer_types.go`), and none of them reads a path segment. The key would be copied from the path into a header by a Lua script in an `EnvoyExtensionPolicy` attached to the `/w/` route. Not run on a cluster. That gives affinity while the set of register pods is unchanged. It does not give a fixed assignment of a key to an instance, which items 1, 3 and 4 need.
+
+**Two ideas raised on 2026-11-17, neither designed.**
+
+- Creation in two requests removes item 1. `POST /workspaces` would create the record and return the key without writing a tree. The first tree would then be written by `POST /w/{key}/trees`, which register already serves and which carries the key. The first request changes its request and response shape, which is the register repository's to rule. It needs item 2 settled, which EGC-D-8 does.
+- Items 3 and 4 need a component that holds the assignment of a workspace to an instance, placed in front of the register instances. The archived design names such a component "Resolver". The assignment is stored with the workspace record and looked up by the key's digest. It is not computed from the key. Rotation replaces the digest on the record and leaves the assignment as it was, so a rotated workspace stays on its instance and no tree is moved. Trees would have to be moved only to rebalance instances. Whether Irmin can move a workspace's trees to another store with their history has not been checked.
+
+**What a Resolver changes at the edge.** Nothing in the edge resources of §3.2. An `HTTPRoute` rule names a Service and a port, and the edge does not see what answers behind that Service. With one register instance the Service `register` selects the register pod. With a Resolver the same Service name selects the Resolver pods, and the Resolver forwards to the instance it looked up. Two things do change outside the edge resources. The Cilium rule that admits port 8090 from the edge proxy pods then protects the Resolver, and each register instance admits the Resolver only. The Resolver also forwards the identity headers, so it joins the edge proxy as a pod the register server must trust for `x-user-id`. That is the position ADR-INFRA-007 §1 removes the frontend pod from, and a design with a Resolver has to answer it.
+
+### 3.12 Workspace records in PostgreSQL
+
+EGC-D-8 rules that the cluster stores the workspace record in PostgreSQL. A workspace record holds the digest of the workspace key, the expiry times and the identifiers of the workspace's trees. Today the cluster keeps the trees in Irmin and the record in the register pod's memory, so a restart of that pod loses every record and leaves the trees in Irmin with nothing pointing at them.
+
+The exact manifests are not yet written in this plan. This section lists what they must contain, each item checked against the two repositories on 2026-11-17.
+
+**Register's environment, in `infra/helm/register/values.yaml`.** The variable names are those of `modules/server/src/main/resources/application.conf` in the register repository.
+
+| Variable | Value | Origin of the value |
+|---|---|---|
+| `REGISTER_WORKSPACE_STORE_BACKEND` | `postgres` | the switch; its default is `in-memory` |
+| `REGISTER_DB_HOST` | `postgresql.infra.svc.cluster.local` | the Service of the PostgreSQL release in `infra` |
+| `REGISTER_DB_NAME` | `register` | chosen here |
+| `REGISTER_DB_USER` | chosen with the database role below | chosen here |
+| `REGISTER_DB_PASSWORD` | from a Secret in the `register` namespace | ADR-INFRA-006 |
+| `REGISTER_FLYWAY_URL` | `jdbc:postgresql://postgresql.infra.svc.cluster.local:5432/register` | register runs its schema migrations at start through this address; 5432 is PostgreSQL's port |
+
+`REGISTER_DB_PORT` keeps its default of 5432. `REGISTER_FLYWAY_MIGRATIONS_LOCATION` is set in the register image. The comment block in that values file that begins "DB_* variables are NOT included here" is replaced.
+
+**A database and a login role.** The PostgreSQL release creates only Keycloak's database (`auth.username` and `auth.database` in `infra/argocd/apps/postgresql.yaml`). SpiceDB's chart creates its own database with a Job that connects as the superuser. Register's database and role are created the same way. The role owns the database, because the migrations create tables.
+
+**Two secrets.** One in `register` holds the role's password for the register pod. One in `infra` holds the same password for the Job. Both are SOPS-encrypted files under `infra/secrets/`.
+
+**Network rules.** Both already exist: `allow-ingress-postgres-from-register` in `infra/k8s/network-policy/infra.yaml`, and the matching egress rule on port 5432 in `infra/k8s/network-policy/register.yaml`. This plan keeps them.
+
+**Expiry.** Register's defaults are a lifetime of 72 hours and an idle timeout of 1 hour. Its Compose persistence file raises both to 120 hours. Whether the cluster overrides them is not ruled.
+
 ## 4. Phases
 
 Each phase ends with a fresh local bring-up from Terraform and a green run of the suites that phase and the earlier ones name. A suite is rewritten in the phase that changes its subject, so no phase closes on a suite that still asserts Istio. There is no in-place migration. The current cluster is inventoried, torn down and recreated. Hetzner is not provisioned.
@@ -1718,6 +1774,8 @@ The `infra-adr-constraints` skill restates rules from ADR-INFRA-004, 007, 009, 0
 **EGC-D-4 — ruled: SpiceDB keys stay separate per caller, and the write gate is retired.** ADR-INFRA-015 §1 stands. Its gate on `WriteRelationships`, keyed on the caller's mesh identity, has no identity to key on once the mesh is gone. Cilium admits SpiceDB only from the register pod and the runner. The accepted residual: a compromised register server may write any relation type. "One SpiceDB per tenant" stays the recorded boundary for tenants. It needs a tenant concept in register's model, and no plan in either repository holds it today. The exit criterion L2.0 in register's `docs/dev/plans/IMPLEMENTATION-PLAN.md` is reworded there to stop claiming scoping by credential.
 
 **EGC-D-7 — ruled 2026-11-16: the proxy pod's seccomp profile is set in the `EnvoyProxy`, and Kyverno is removed.** ADR-INFRA-008 installed Kyverno only to add `seccompProfile: RuntimeDefault` to pods a controller generates in `register`. Its obsolescence criterion is "when every controller-generated pod in `register` — the Envoy Gateway proxy — carries `seccompProfile: RuntimeDefault` without the mutation". Envoy Gateway v1.8.6 sets that profile on both proxy containers by default (§3.6), and the `EnvoyProxy` of §3.2 sets it on the pod. No other controller generates pods in `register`. A pod created there without the profile is refused by the `restricted` Pod Security level, and the Deployment's events name the field. Removing Kyverno removes an upstream chart with 22 CRDs, its webhooks and its cluster-wide roles.
+
+**EGC-D-8 — ruled 2026-11-17: the cluster stores workspace records in PostgreSQL.** Persistence in the cluster means both stores: Irmin for the trees and PostgreSQL for the workspace record. §3.12 lists what the change contains. Its manifests are written into this plan before the plan is approved.
 
 **EGC-D-5 — open: the format of the roles header.**
 The claim `realm_access.roles` is an array. `allow.rego` parses the header `x-user-roles` as a JSON array. Whether Envoy Gateway writes an array claim as a JSON array string is unverified, and check V-2 settles it. If it does, there is nothing to decide. If it does not, the options are to change `allow.rego` to the form Envoy Gateway writes, or to map the roles to a single-valued claim in the Keycloak realm (`infra/helm/keycloak/realms/*.json`). The options are weighed when the emitted form is known.

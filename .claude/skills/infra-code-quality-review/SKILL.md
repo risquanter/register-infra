@@ -106,7 +106,7 @@ that MUST flow, can flow:
   port 443? Envoy Gateway serves listener 443 from 10443. A rule on 443 drops every
   external request. → **MUST-FIX** if wrong.
 - Do the edge proxy pods (`gateway.envoyproxy.io/owning-gateway-name: register-ingress`)
-  have egress to every destination they call — frontend 8080, OPA 9191, Keycloak
+  have egress to every destination they call — frontend 8080, register 8090, OPA 9191, Keycloak
   8080 in `infra`, the controller's configuration port in `envoy-gateway-system`?
   A missing one shows as 503s, 401s on every token, or a Gateway that never becomes
   `Programmed`. → **MUST-FIX** if missing.

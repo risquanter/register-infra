@@ -23,6 +23,7 @@ records the traps that live between them.
 | Identity header injection | `SecurityPolicy` `jwt.providers[].claimToHeaders` | Application code |
 | Identity header stripping | `ClientTrafficPolicy` `earlyRequestHeaders.remove` on the Gateway (before routing) | `HTTPRoute` `RequestHeaderModifier`; a `SecurityPolicy` Deny rule |
 | Path classes (public / denied / token required) | One `HTTPRoute` per class, each with exactly one `SecurityPolicy` | A second `SecurityPolicy` on the same route |
+| Backend choice (file server or API server), including the `Accept` split on `/w/` | `HTTPRoute` rules | The frontend's nginx config, in the cluster |
 | Filter order (ext_authz after rbac) | `EnvoyProxy` `filterOrder`, referenced from the Gateway | Envoy Gateway's default order |
 | Coarse authorization gate | OPA ext_authz (`allow.rego`), called from the `SecurityPolicy` `extAuth` | Application service layer |
 | Pod-to-pod reachability | Cilium-enforced NetworkPolicy on the container port | A tunnel port rule |
@@ -56,6 +57,8 @@ records the traps that live between them.
 | `deny` conditions integrated via `not denied` inside `allow` | `allow.rego` decision path | ADR-INFRA-009 §3 |
 | `failOpen: false` with consequence comment referencing ADR-INFRA-002 | Every `SecurityPolicy` `extAuth` | ADR-INFRA-002 §3 |
 | Three routes: `register-public` (`jwt.optional`), `register-admin` (`defaultAction: Deny`, `/admin` exact + `/admin/` prefix), `register-authenticated` (token required) | `register` edge policy | ADR-INFRA-007 §3, ADR-INFRA-018 §1 |
+| API paths (`/w/` without `text/html` in `Accept`, `/workspaces`, `/distribution`, `/health`, `/docs`) routed to `register:8090`; `/w/` with `text/html` and every other path to `frontend:8080` | The rules of the three routes | ADR-INFRA-007 §2, §3 |
+| Register's port 8090 admitted from the edge proxy pods only | `infra/k8s/network-policy/register.yaml` | ADR-INFRA-007 §1 |
 | HTTPS-only Gateway on :443, cert from a cert-manager ClusterIssuer | External ingress (`infra/k8s/gateway/gateway.yaml`) | ADR-INFRA-013 §2 |
 | `world` ingress allow scoped to the proxy pods (`gateway.envoyproxy.io/owning-gateway-name: register-ingress`) on container port 10443 only | The single public front door under default-deny | ADR-INFRA-013 §3 |
 | Cilium `kubeProxyReplacement: true`, k3s without kube-proxy, `encryption.type: wireguard` | The platform module's Cilium release | ADR-INFRA-013 §1, ADR-INFRA-018 §5 |
@@ -169,6 +172,10 @@ failOpen: false
 
 ❌ NEVER admit a pod-to-pod flow by namespace alone, or on a tunnel port.
 ✅ INSTEAD: one rule per flow, naming source pod, destination pod and the destination's container port. No mesh tunnel exists.
+
+❌ NEVER send an API path to the frontend, or admit the frontend pod to the register server.
+✅ INSTEAD: the route rule names `register:8090`, and Cilium admits that port from the edge proxy pods only (ADR-INFRA-007 §1, §2).
+*Rationale: the register server trusts `x-user-id`, and only the edge proxy validates the token behind it.*
 
 ❌ NEVER create a default-deny namespace without a DNS egress rule.
 ✅ INSTEAD: include `allow-egress-dns` (UDP+TCP port 53) in every default-deny namespace (ADR-INFRA-004 §5).
@@ -360,6 +367,7 @@ creates a new interaction adds a row here.
 | 005 × 018 | ADR-INFRA-005's static conftest layer is where ADR-INFRA-018's edge controls are actually asserted — `gateway.rego` checks the `ClientTrafficPolicy` removes `x-user-id`, `x-user-email` and `x-user-roles`, and `combined/edge.rego` checks one `SecurityPolicy` per route. The one-policy rule needs every manifest at once, so it runs only under `conftest test --combine`; the per-file run never loads it. Change 018's header set without the Rego and the test still passes while the control is wrong. |
 | 013 × 018 × 005 | ADR-INFRA-013 §2 fixes the listener at 443, ADR-INFRA-018 §4 makes Cilium enforce container ports, and Envoy Gateway serves listener 443 from container port 10443. A `world` rule on 443 reads as matching 013 and admits nothing; the conftest front-door rule names 10443 for the same reason. |
 | 011 × 006 | The SpiceDB pre-shared key has two sanctioned delivery paths — a CI secret, or a mounted SOPS volume. Its handling rules come from ADR-INFRA-006 and its delivery from ADR-INFRA-011, so neither ADR alone tells you whether a given arrangement is correct. |
+| 007 × the application | The list of API paths exists twice: in the nginx config of the frontend image, built in the `register` repository and used as written by Docker Compose, and in the `HTTPRoute` rules here. A path added to nginx alone reaches the frontend in the cluster, nginx forwards it, and Cilium drops the connection to the register server, so the caller gets an error from nginx. Nothing in either repository's static checks sees the difference; the live test that compares the two lists does. |
 | 007 × 018 | Path classes are decided by **route matching**, not by policy evaluation order. Gateway API picks the most specific match, so `/admin` reaches `register-admin` (Deny) and `/w/…` reaches `register-public` only while those routes match exactly what they name. A `PathPrefix` of `/admin/` does not match the request `/admin`, which then falls through to `register-authenticated` and is served to any token holder. Widening `register-public`'s matches serves a protected path with no token. `httproute.rego` pins both routes' matches. |
 
 ---
