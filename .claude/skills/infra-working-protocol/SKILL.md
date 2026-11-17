@@ -162,7 +162,7 @@ A step or phase is **not complete** without:
 - [ ] ADR compliance review cleared
 - [ ] No security resource weakened without explicit user approval
 
-> **Before committing:** run `infra-code-quality-review` on the diff. All MUST-FIX findings
-> block the commit. For changes touching authentication, authorization, NetworkPolicy,
-> secrets, or supply chain: also run `infra-security-review` on the same diff.
-> `infra-requesting-review` can be used to structure the presentation.
+> **Before committing:** run `/code-review-routine` on the diff, then each further tier
+> the entry triggers in `review-protocol` select: `/code-review-complex`,
+> `/security-review-deep`. All MUST-FIX findings block the commit.
+> `infra-requesting-review` says when a review is due and what is green first.

@@ -1,23 +1,28 @@
 ---
 name: infra-code-quality-review
-description: "Functional-correctness and maintainability review for register-infra: Helm charts, ArgoCD apps, Gateway API and Envoy Gateway manifests, NetworkPolicies, OPA Rego, conftest policies, Terraform. Checks that what should work, works. Load when performing a pre-commit review, reviewing a diff, or auditing completed implementation work. Trust-boundary and attack-surface checks are owned by infra-security-review."
+description: "register-infra's functional-correctness and maintainability review criteria — criteria only, carrying no process rules and performing no review. Read by code-review-routine and code-review-complex; the process rules are in review-protocol. Covers Helm charts, ArgoCD apps, Gateway API and Envoy Gateway manifests, NetworkPolicies, OPA Rego, conftest policies, Terraform. Trust-boundary checks are in infra-security-review."
 user-invocable: true
 argument-hint: "files or diff to review (attach changed files, or describe the scope)"
 ---
 
 # Infrastructure Quality Review — Register Infra
 
-Use this skill to review changed files or a diff before committing.
-For each criterion report one of:
+These are register-infra's functional-correctness criteria. This document
+performs no review and writes nothing. The process rules are in
+`~/.claude/skills/review-protocol/SKILL.md`: the file scope, the write boundary,
+the halt after presenting, the decision-guide vehicle and the output contract.
+A review is run by `/code-review-routine` and, where the entry triggers select
+it, `/code-review-complex`. Each reads these criteria and applies them.
+
+For each criterion a review reports one of:
 
 - **PASS** — no issues found
 - **FINDING (severity)** — issue, location, concrete fix
 
 Severities: **MUST-FIX** (blocks commit) · **SHOULD-FIX** (quality debt) · **NOTE**
 
-Do not rubber-stamp. Report PASS when clean. Report FINDING when not. Do not propose
-options without flagging which decision the user must make — **all decisions are the
-user's to resolve**.
+Severity is the reviewer's to assess. The disposition of every finding is the
+user's.
 
 The criteria below are not exhaustive. Use general principles and industry best
 practices to catch issues the checklist has not anticipated.
@@ -30,17 +35,17 @@ supposed to do (traffic that should flow, flows; charts render; references resol
 possible, isn't. Each rule lives in exactly one skill — do not re-check the other
 skill's rules here.
 
-**Mandatory escalation:** if the diff touches any of the following, running
-`infra-security-review` on the same diff is REQUIRED, because the checks for these
-live there, not here:
+Whether `/security-review-deep` runs on a diff is decided by the security entry
+triggers in `review-protocol`, computed from the diff's paths. Each area those
+triggers name has its checks in one pass of `infra-security-review`:
 
 - New or changed external artifacts (images, charts, Actions, providers) → Pass S5
 - Secrets, credentials, or `infra/secrets/` → Pass S4
-- SecurityPolicy, ClientTrafficPolicy, EnvoyProxy, HTTPRoute, Gateway → Passes S1–S3
+- SecurityPolicy, ClientTrafficPolicy, EnvoyProxy, HTTPRoute, Gateway, ReferenceGrant → Passes S1–S3
 - Default-deny policies, cross-namespace access rules → Pass S3
 - OPA allow/deny logic, role names, header parsing → Pass S2
 - AppProject whitelists/destinations, `Replace=true`, fail-closed settings → Passes S7–S8
-- Pod security context, admission policies → Pass S6
+- Pod security context, Pod Security labels → Pass S6
 - Security-relevant values duplicated across files, inline policy embedding → Pass S10
 
 ---
@@ -59,8 +64,8 @@ Check all ADRs in `docs/adr/` that are relevant to the diff. All are in force.
 Security-critical ADR items (fail-closed HA, default-deny presence, wildcard
 whitelists, SOPS-only secrets, `x-user-roles` vs `parsed_jwt`, `not denied`
 integration, inline policy embedding, issuer-sync annotations) are checked by
-`infra-security-review` — do not duplicate them here, but confirm that skill was
-or will be run if any apply.
+`infra-security-review`. They are not duplicated here. A diff that touches any of
+them matches a security entry trigger, so `/security-review-deep` runs on it.
 
 ---
 
@@ -188,7 +193,7 @@ security review Passes S3, S5, and S8.
 
 This is a **MUST-FIX** criterion by default.
 
-- Was the TODO.md step followed faithfully? Check file paths, port numbers, secret key names, resource names against the plan.
+- Was the approved plan followed faithfully? Check file paths, port numbers, secret key names and resource names against the content the plan writes out, and every changed file against its inventory document.
 - Were all Decision Triggers in `infra-working-protocol` honoured? No silent deviations.
 - Were all Mandatory Review Halts observed?
 - For every new external artifact: was the supply chain check (security review Pass S5) run before adoption?
@@ -197,14 +202,12 @@ This is a **MUST-FIX** criterion by default.
 
 ## Pass 10 — Holistic Consistency
 
-If a systemic issue is identified — e.g., a naming convention violated in multiple
-files, a port number inconsistency between a NetworkPolicy and a Service, a label
-mismatch between Deployment and Service selectors:
+A systemic issue is one defect with several occurrences: a naming convention
+violated in multiple files, a port number inconsistency between a NetworkPolicy
+and a Service, a label mismatch between Deployment and Service selectors. It is
+reported as one finding that names every occurrence by file and line, and its
+fix covers all of them.
 
-1. **Do not fix piecemeal.** Surface the full scope.
-2. **Count occurrences. Name files and line numbers.**
-3. **Present a holistic fix plan** using the Decision Required format.
-4. **Await approval** before touching any instance.
-
-Partial fixes of systemic issues are **SHOULD-FIX** findings in themselves — they
-create partial states that are harder to complete later than the original.
+A partial fix of a systemic issue is a **SHOULD-FIX** finding in itself. It
+leaves a state with both forms present, which is harder to complete later than
+the original.

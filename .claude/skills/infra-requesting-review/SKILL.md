@@ -1,23 +1,23 @@
 ---
 name: infra-requesting-review
-description: Use when completing infra tasks, implementing Helm charts, NetworkPolicies, ArgoCD apps, or security manifests before committing. Runs the infra-code-quality-review skill on the diff.
+description: Use when completing infra tasks, implementing Helm charts, NetworkPolicies, ArgoCD apps, or security manifests before committing. Says when a review is due, which review tiers run, and which static checks are green first.
 user-invocable: true
 ---
 
-# Requesting Code Review — Register Infra
+# Requesting Review — Register Infra
 
-Run the `infra-code-quality-review` skill before committing to catch supply chain,
-security, ADR compliance, and configuration issues before they reach the cluster.
+A review is run by the three global review tiers. This skill says when one is
+due and what has to be green before it starts.
 
 **Core principle:** A broken NetworkPolicy or misconfigured SecurityPolicy is
-silent in git. It only fails in the cluster — often at 2am. Review catches it in the diff.
+silent in git. It only fails in the cluster. Review catches it in the diff.
 
 ---
 
-## When to Request Review
+## When a review is due
 
 **Mandatory:**
-- After completing any TODO.md step or sub-step
+- After completing a plan phase
 - After adding or modifying: Helm chart templates, NetworkPolicies, Gateway API and Envoy Gateway manifests,
   ArgoCD Applications or AppProjects, OPA/Rego files, conftest policies, SOPS secrets
 - Before committing anything that touches security resources (SecurityPolicy,
@@ -25,70 +25,59 @@ silent in git. It only fails in the cluster — often at 2am. Review catches it 
 - Before merging any branch to `main`
 
 **Optional but valuable:**
-- When a `helm lint` or `conftest` error is unclear (fresh pass through the skill)
+- When a `helm lint` or `conftest` error is unclear
 - After a refactor that touches multiple files
 
 ---
 
-## How to Request
+## Step 1 — The static checks are green
 
-**Step 1 — Get the diff range:**
-```bash
-BASE_SHA=$(git rev-parse origin/main)   # or HEAD~N for uncommitted work
-HEAD_SHA=$(git rev-parse HEAD)
-
-# See what changed
-git diff --stat "$BASE_SHA" "$HEAD_SHA"
-```
-
-**Step 2 — Run the quality review and security review skills:**
-
-Invoke `infra-code-quality-review` with the changed files as argument. The skill
-runs 10 functional-correctness passes (ADR compliance → Helm → NetworkPolicy →
-OPA mechanics → ArgoCD → secret wiring → test coverage → docs → plan fidelity →
-holistic consistency).
-
-For changes touching authentication, authorization, NetworkPolicy, secrets,
-admission policy, external artifacts, or supply chain: **also invoke
-`infra-security-review`** on the same diff — this is mandatory, because the
-checks for those areas live only there. The two skills split ownership with no
-overlap: the quality review checks that what should work, works (rendering,
-referential integrity, traffic that must flow); the security review checks that
-what shouldn't be possible, isn't (trust boundaries, supply chain, secrets,
-blast radius).
-
-To dispatch as a subagent: provide the diff, the relevant TODO.md steps, and the
-ADRs that apply to the change. The reviewer must not have access to this session's
-history — only the files and the skill.
-
-**Step 3 — Run verification commands before reporting complete:**
 ```bash
 helm lint infra/helm/<chart>
 conftest test infra/k8s/ --policy tests/conftest/
+conftest test --combine --namespace combined -p tests/conftest/policy/combined infra/k8s/gateway/
 opa test infra/helm/opa/policies/ tests/opa/ -v
 ```
 
-All three must pass. If any fail, fix before requesting review.
+A red check is fixed before the review starts. A review of a red tree reports
+the failure the check already reported.
 
-**Step 4 — Act on findings:**
-- **MUST-FIX**: fix immediately, do not proceed
-- **SHOULD-FIX**: fix before committing unless explicitly deferred with a TODO note
-- **NOTE**: record in TODO.md housekeeping if systemic
+## Step 2 — Run the tiers the entry triggers select
+
+The entry triggers in `~/.claude/skills/review-protocol/SKILL.md` are computed
+from the diff's paths before any review agent is spawned. They decide which
+tiers run:
+
+| Command | Runs | Reads as its criteria |
+|---|---|---|
+| `/code-review-routine` | always, and first | `infra-code-quality-review`, the approved plan and its inventory |
+| `/code-review-complex` | when a complex trigger matches, or routine escalates; scoped to those areas | `infra-code-quality-review`, the decision records `infra-adr-constraints` routes to |
+| `/security-review-deep` | when a security trigger matches, or a lower tier escalates | `infra-security-review`, ADR-INFRA-012 for supply chain |
+
+Most diffs here match a security trigger, because the edge manifests,
+NetworkPolicies, OPA policies, secrets and AppProjects are all on that list.
+
+Each tier appends its coverage entry to `docs/reviews/REVIEW-<branch>.md`. The
+next tier receives it in its spawn prompt.
+
+## Step 3 — After the report
+
+The report is a presentation, and the session halts after it. The disposition
+of each finding is the user's. A tier writes only what the write boundary in
+`review-protocol` permits, and a write in a gated path also needs an approved
+plan's inventory to name the file.
 
 ---
 
-## Infra-Specific Review Checklist
-
-Run this quick pre-flight before invoking the full skill:
+## Quick pre-flight
 
 ```
 [ ] helm lint passes with zero errors
-[ ] conftest test passes with zero failures
+[ ] conftest test passes with zero failures, per-file and combined
 [ ] opa test passes (if OPA files changed)
 [ ] No *.enc.yaml contains plaintext — sops --decrypt | grep "kind: Secret" to verify
 [ ] No :latest or mutable image tag added
 [ ] No new repoURL that isn't in ADR-INFRA-012 §7 approved list
-[ ] TODO.md step items marked [x] for work actually completed
 [ ] ADR compliance checklist in infra-code-quality-review Pass 1 cleared
 ```
 
@@ -102,6 +91,7 @@ Before any `git push` to `main`, all of the following must be green:
 # Static checks (no cluster required)
 helm lint infra/helm/*/
 conftest test infra/k8s/ --policy tests/conftest/
+conftest test --combine --namespace combined -p tests/conftest/policy/combined infra/k8s/gateway/
 opa test infra/helm/opa/policies/ tests/opa/ -v
 
 # Render check — catch template errors and whitelist gaps
@@ -111,8 +101,8 @@ for chart in infra/helm/*/; do
 done
 ```
 
-If a step is not yet reachable (cluster tests require running cluster), document
-the skip reason in the commit message.
+The live tier, `bats tests/bats/`, needs a running cluster. Work whose BATS
+suites have not run green is not done.
 
 ---
 
@@ -120,6 +110,5 @@ the skip reason in the commit message.
 
 - Skip review because "it's just a comment fix" — security comments are often load-bearing
 - Commit with a failing conftest — the policy exists because something bad happened before
-- Add a new container image without completing the supply chain check (infra-security-review Pass S5)
-- Mark a TODO step `[x]` without running the verification commands above
-- Push code while a `⚠️ Decision Required` is unresolved
+- Add a new container image without the supply chain check (infra-security-review Pass S5)
+- Push while a decision from a review is unruled

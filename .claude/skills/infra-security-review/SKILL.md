@@ -1,14 +1,19 @@
 ---
 name: infra-security-review
-description: "Security-focused code review for register-infra. Covers identity boundary integrity, authentication/authorization correctness, secret hygiene, network trust segmentation, supply chain integrity (OWASP SCVS, CICD-SEC-3/9), container hardening (Docker-Sec), admission hardening, GitOps blast-radius, CI pipeline integrity (CICD-SEC-1/4/5), fail-closed availability, cryptographic hygiene, IaC hygiene, and configuration drift. Load when reviewing security-sensitive changes or performing a dedicated security audit pass. Complements infra-code-quality-review — run both together for pre-commit review."
+description: "register-infra's security review criteria — criteria only, carrying no process rules and performing no review. Read by security-review-deep as its project checklist; the process rules are in review-protocol. Covers identity boundary integrity, authentication/authorization correctness, secret hygiene, network trust segmentation, supply chain integrity (OWASP SCVS, CICD-SEC-3/9), container hardening (Docker-Sec), admission hardening, GitOps blast-radius, CI pipeline integrity (CICD-SEC-1/4/5), fail-closed availability, cryptographic hygiene, IaC hygiene, and configuration drift. Complements infra-code-quality-review, which holds the functional-correctness criteria."
 user-invocable: true
 argument-hint: "files or diff to review (attach changed files, or describe the scope)"
 ---
 
 # Infrastructure Security Review — Register Infra
 
-This skill performs a security-focused pass over infrastructure changes. It owns
-**trust-boundary integrity**: what should not be possible, isn't. The general
+These are register-infra's security criteria. This document performs no review
+and writes nothing. A review is run by `/security-review-deep`, which reads these
+criteria as its project checklist. Its process rules are in
+`~/.claude/skills/review-protocol/SKILL.md`, and the security entry triggers
+there decide when it runs.
+
+The criteria own **trust-boundary integrity**: what should not be possible, isn't. The general
 quality review (`infra-code-quality-review`) owns **functional correctness**:
 what should work, works (rendering, referential integrity, traffic that must
 flow, secret key-name wiring). Each rule lives in exactly one skill — this one
@@ -24,8 +29,8 @@ For each criterion report one of:
 
 Severities: **MUST-FIX** (blocks commit) · **SHOULD-FIX** (quality debt) · **NOTE** (document and accept)
 
-Do not rubber-stamp. Report PASS when clean. Report FINDING when not. All
-decisions on accepted risks are the user's to resolve.
+Severity is the reviewer's to assess. The disposition of every finding, and of
+every accepted risk, is the user's.
 
 **OWASP references** are cited throughout as `(OWASP <source> — <category>)`. Key
 sources used:
@@ -780,8 +785,9 @@ Pipeline Execution) · CICD-SEC-5 (PBAC) · CICD-SEC-6 (Credential Hygiene)*
   reviewer is operationally impossible — enforcing it would block all merges.
   This is an accepted structural exception for this project.
   The compensating controls that must be present instead:
-  - Pre-commit review via `infra-code-quality-review` + `infra-security-review`
-    (self-review before every push — skip semantics are a protocol violation)
+  - Pre-commit review by the review tiers the entry triggers select
+    (`/code-review-routine`, `/code-review-complex`, `/security-review-deep`)
+    before every push; skipping one is a protocol violation
   - `automated.selfHeal: true` on all security-policy Applications (drift
     detection substitutes for a second set of eyes post-merge)
   - The infra-working-protocol Decision Protocol (no silent unilateral
@@ -845,16 +851,12 @@ Pipeline Execution) · CICD-SEC-5 (PBAC) · CICD-SEC-6 (Credential Hygiene)*
 
 ## Pass S13 — Holistic Security Posture
 
-If a systemic security weakness is identified — a pattern of missing controls,
-a repeated boundary violation across multiple files, or a defence-in-depth
-layer that is entirely absent:
-
-1. **Do not patch individual instances.** Surface the full scope.
-2. **Identify the control that is missing or ineffective.** Name the threat it
-   was meant to address (referencing the OWASP category and project threat model).
-3. **Count instances. Name files and exact locations.**
-4. **Present a remediation plan** using the Decision Required format.
-5. **Await approval** before touching any instance.
+A systemic security weakness is a pattern of missing controls, a boundary
+violation repeated across files, or a defence-in-depth layer that is absent. It
+is reported as one finding. The finding names the control that is missing or
+ineffective, the threat it was meant to address (its OWASP category and the
+entry in `docs/THREAT-CATALOG.md`), and every instance by file and location.
 
 A partial fix of a systemic weakness is a **FINDING (SHOULD-FIX)** in its own
-right — partial states are harder to complete than the original gap.
+right. It leaves a state with both forms present, which is harder to complete
+than the original gap.

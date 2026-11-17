@@ -11,7 +11,7 @@ The working rules live in `.claude/skills/`, which is the single source. Load th
 - `infra-working-protocol` — the decision protocol, the nine decision triggers, the review halt, and what completes a phase.
 - `infra-adr-constraints` — before planning or implementing anything under `infra/`. It names which decision records in `docs/adr/` bind and when they must be read in full.
 - `infra-dev` — before any kubectl, helm, ArgoCD, SOPS, conftest, OPA or BATS command, and for closing a plan.
-- `infra-code-quality-review` and `infra-security-review` — the review criteria, applied before a commit. `infra-requesting-review` structures the run.
+- `infra-code-quality-review` and `infra-security-review` — the review criteria. They are criteria only and run no review: a review is run by `/code-review-routine`, `/code-review-complex` or `/security-review-deep`, each of which reads these criteria and takes its process rules from the global `review-protocol` skill. That skill's entry triggers decide which tiers run. `infra-requesting-review` says when a review is due and what is green first.
 
 The global skills `plan-writing-style` and `doc-writing-style` bind here as well: the first before writing or editing a plan, the second before writing or editing a tutorial, guide or runbook.
 
