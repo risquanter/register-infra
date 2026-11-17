@@ -2,7 +2,7 @@
 
 **Plan:** `docs/plans/PLAN-EGC-ENVOY-GATEWAY-CLUSTER.md`, phase 0a.
 **Written:** 2026-11-15.
-**Approval:** decision trigger 8 of the `infra-working-protocol` skill (removing, weakening or reframing a conftest `deny` rule or a BATS assertion). Phase 0b does not start until this document is approved. Phase 5 checks every row against the suites as they then stand.
+**Approval:** decision trigger 8 of the `infra-working-protocol` skill (removing, weakening or reframing a conftest `deny` rule or a BATS assertion). Approved on 2026-11-17. Phase 5 checks every row against the suites as they then stand.
 
 This document has one row for each rule in the conftest policies that PLAN-EGC deletes or rewrites, and one row for each test in the BATS suites it deletes or rewrites. Each row is marked with one of three outcomes:
 
@@ -10,7 +10,7 @@ This document has one row for each rule in the conftest policies that PLAN-EGC d
 - **moved**: the property it checked is checked by the named new rule or test;
 - **retired**: no successor checks it, and the reason is given.
 
-A rule or test that is moved checks the same property against a different resource. The successor's code is written out in the plan: conftest in §3.8, BATS in §3.9. Suites the plan leaves unchanged apart from added tests (`pod-security.bats`, which gains group 6, tests 6.1 to 6.4) or comment changes (`spicedb.bats`) have no rows here.
+A rule or test that is moved checks the same property against a different resource. The successor's code is written out in the plan: conftest in §3.8, BATS in §3.9. Suites the plan leaves unchanged apart from added tests and addresses have no rows here: `pod-security.bats`, which gains group 6, tests 6.1 to 6.4, and whose test 3.1 looks for OPA in `opa-system`; `edge-routing.bats`, which is new; and `spicedb.bats`, whose comments change.
 
 Three rows are retired subject to a check. If check V-4 fails, the kubelet probes need a rule after all, and the plan restores a rule and its tests, naming `host` as the source where today's name `169.254.7.127/32`.
 
@@ -97,8 +97,8 @@ Three rows are retired subject to a check. If check V-4 fails, the kubelet probe
 
 | Test | Outcome | Successor or reason |
 |---|---|---|
-| 1.1 OPA pod running | kept | |
-| 1.2 OPA health check on 8282 | kept | |
+| 1.1 OPA pod running | kept | Looks in `opa-system` (EGC-D-10), and its name says so |
+| 1.2 OPA health check on 8282 | kept | Looks in `opa-system` |
 | 1.3 ext_authz EnvoyFilter uses `failure_mode_deny: true` | moved | 1.3 the OPA call is fail-closed (`failOpen: false` on `register-authenticated`) |
 | 1.4 ext_authz timeout ≤ 200 ms | moved | 1.4 the `extAuth.timeout` ≤ 200 ms, parsed as a Gateway API duration |
 | 2.1 `/health` returns 200 without a token | kept | |
@@ -108,7 +108,7 @@ Three rows are retired subject to a check. If check V-4 fails, the kubelet probe
 | 4.2 expired token rejected | kept | |
 | 5.1–5.4 viewer write protection and read access | kept | |
 | 6.1–6.2 admin cache gate | kept | |
-| 7.1–7.4 OPA ConfigMap and policy content | kept | |
+| 7.1–7.4 OPA ConfigMap and policy content | kept | Read from `opa-system` |
 | 8.1–8.2 ROPC rejected | kept | |
 
 ### `tests/bats/admin-path-deny.bats` (rewritten in phase 2)
@@ -120,7 +120,7 @@ Three rows are retired subject to a check. If check V-4 fails, the kubelet probe
 | 1.3 covers the `/admin` prefix and the bare `/admin` | moved | 1.3 `register-admin` matches `Exact:/admin` and `PathPrefix:/admin/` |
 | 1.4 the waypoint's RBAC configuration names the policy | moved | 1.4 Envoy Gateway accepted `register-admin-deny` |
 | 1.5 the waypoint's RBAC configuration carries the `/admin` matcher | moved | 1.3, and `httproute.rego` statically |
-| 2.1 the in-cluster probe reaches the application through the waypoint | retired | A pod in the cluster passes no proxy once the waypoint is gone, and Cilium admits the register pod only from the frontend. `network-isolation.bats` 6.3 asserts that a register-labelled pod cannot call register. The edge is tested over the ingress |
+| 2.1 the in-cluster probe reaches the application through the waypoint | retired | A pod in the cluster passes no proxy once the waypoint is gone, and Cilium admits the register pod only from the edge proxy pods. `network-isolation.bats` 6.3 asserts that a register-labelled pod cannot call register. The edge is tested over the ingress |
 | 2.2 the probe's token is accepted on a protected path (control) | moved | 2.1 the same control, over the ingress |
 | 2.3 an authenticated `/admin` request is refused | moved | 2.2, over the ingress |
 | 2.4 the refusal comes from Envoy's RBAC filter | moved | 2.3 the body is `RBAC: access denied` |
@@ -138,9 +138,9 @@ Three rows are retired subject to a check. If check V-4 fails, the kubelet probe
 | 2.2 HBONE intra-namespace policy in `infra` | retired | Same |
 | 2.3 HBONE from `register` to `infra` | retired | Same |
 | 2.4 HBONE policies use port 15008 | retired | Same; 2.6 asserts the inverse |
-| 3.1 waypoint ingress to register allowed | moved | 2.4 register admits the frontend on 8090 only |
-| 3.2 waypoint egress to register allowed | moved | 2.1 the proxy's egress covers frontend, OPA, Keycloak, controller |
-| 3.3 waypoint to OPA ingress allowed | moved | 2.3 OPA admits the proxy on 9191 only |
+| 3.1 waypoint ingress to register allowed | moved | 2.4 register admits the edge proxy on 8090 only |
+| 3.2 waypoint egress to register allowed | moved | 2.1 the proxy's egress covers frontend, register, OPA, Keycloak, controller |
+| 3.3 waypoint to OPA ingress allowed | moved | 2.3 OPA in `opa-system` admits the proxy on 9191 only |
 | 3.4 waypoint to OPA egress allowed | moved | 2.1 |
 | 3.5–3.8 register to PostgreSQL and Keycloak, DNS in both namespaces | kept | |
 | 3.9 istiod to Keycloak key fetch | moved | 2.5 Keycloak admits the proxy for its signing keys |
@@ -150,10 +150,10 @@ Three rows are retired subject to a check. If check V-4 fails, the kubelet probe
 | 4.7–4.8 SpiceDB health-check policy and source | retired, subject to V-4 | Same |
 | 5.1 direct pod access bypassing the waypoint blocked | kept | Comment reworded |
 | 5.2 no policy allows arbitrary ingress to register pods | kept | |
-| 5.3 waypoint egress to register uses 8090 | moved | 2.4 register admits the frontend on 8090 |
+| 5.3 waypoint egress to register uses 8090 | moved | 2.4 register admits the edge proxy on 8090 |
 | 5.4 OPA ingress restricted to waypoint pods on 9191 | moved | 2.3 OPA admits only the proxy's label on 9191 |
 
-Group 6 is new and has no predecessor. It enforces application ports inside a namespace, which the tunnel made unenforceable: 6.1, 6.2 (check V-7) and 6.3.
+Group 6 is new and has no predecessor. It enforces application ports inside a namespace, which the tunnel made unenforceable: 6.1, 6.2 (check V-7) and 6.3. Test 2.7, that the frontend has no egress rule to register, is new too (EGC-D-9).
 
 ### `tests/bats/health-probes.bats` (rewritten in phase 3)
 
@@ -161,9 +161,9 @@ Group 6 is new and has no predecessor. It enforces application ports inside a na
 |---|---|---|
 | 1.1 ASSURANCE-D1: every probed pod in an enrolled namespace has a probe rule | retired, subject to V-4 | No namespace is enrolled and the rule it checks, ASSURANCE-P1a, is deleted. 1.2 fails if probes stop arriving |
 | 1.2 all pods in the project namespaces Running and Ready | kept | |
-| 2.1–2.4 OPA, register, Keycloak, PostgreSQL health | kept | |
-| 3.1–3.3 readiness probes on the dedicated ports | kept | |
-| 4.1–4.3 no Service exposes a health or management port | kept | |
+| 2.1–2.4 OPA, register, Keycloak, PostgreSQL health | kept | 2.1 looks for OPA in `opa-system` |
+| 3.1–3.3 readiness probes on the dedicated ports | kept | 3.2 looks for OPA in `opa-system` |
+| 4.1–4.3 no Service exposes a health or management port | kept | 4.1 reads OPA's Service in `opa-system` |
 
 ### `tests/bats/mtls-enforcement.bats` (deleted in phase 1; replaced by `encryption.bats`)
 

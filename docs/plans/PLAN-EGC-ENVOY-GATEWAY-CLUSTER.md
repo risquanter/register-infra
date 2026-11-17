@@ -1,6 +1,6 @@
 # PLAN-EGC — Envoy Gateway cluster: edge enforcement by Envoy Gateway, east-west control by Cilium
 
-**Status:** Draft, awaiting approval. Ruled: EGC-D-1, EGC-D-2, EGC-D-3, EGC-D-4, EGC-D-7, EGC-D-8. Open: EGC-D-5, which can be ruled only after check V-2.
+**Status:** Draft, awaiting approval. Ruled: EGC-D-1, EGC-D-2, EGC-D-3, EGC-D-4, EGC-D-7, EGC-D-8, EGC-D-9, EGC-D-10. Open: EGC-D-5, which can be ruled only after check V-2. Phase 0a's two approvals, the test disposition and the AppProject whitelist change, were given on 2026-11-17.
 **Written:** 2026-11-14
 **Replaces:** `docs/archive/plans/ARCHIVE-PLAN-EGC-ENVOY-GATEWAY-CLUSTER.md`. That document holds the options each ruled decision was chosen from. This plan states the rulings and does not repeat the options.
 **Order:** this plan is the first of three in this repository. `docs/plans/PLAN-TLS-TRANSPORT-SECURITY.md` follows it and `docs/plans/PLAN-KATA-RUNTIME.md` follows that.
@@ -24,11 +24,11 @@ The cluster serves every workspace from one register server and one Irmin store,
 
 ## 2. What changes and what does not
 
-Unchanged, and relied on: k3s, Cilium as CNI, cert-manager with its `selfsigned-local` issuer, ArgoCD with its `platform`, `infra` and `app` AppProjects and the Image Updater, OPA with `infra/helm/opa/policies/allow.rego`, Keycloak, SpiceDB, PostgreSQL, the SOPS and age secrets, k3s servicelb as the LoadBalancer implementation, HTTPS only on port 443, the frontend nginx pod with its Accept-header routing (ADR-INFRA-007 §1), and the application's identity contract of the headers `x-user-id`, `x-user-email` and `x-user-roles` (register ADR-012 §5 and §6).
+Unchanged, and relied on: k3s, Cilium as CNI, cert-manager with its `selfsigned-local` issuer, ArgoCD with its `platform`, `infra` and `app` AppProjects and the Image Updater, OPA with `infra/helm/opa/policies/allow.rego`, Keycloak, SpiceDB, PostgreSQL, the SOPS and age secrets, k3s servicelb as the LoadBalancer implementation, HTTPS only on port 443, the frontend nginx pod and its image, and the application's identity contract of the headers `x-user-id`, `x-user-email` and `x-user-roles` (register ADR-012 §5 and §6).
 
 Removed: the four Istio Helm releases in `infra/terraform/modules/platform/main.tf`, the waypoint, every `security.istio.io` and `networking.istio.io` resource under `infra/k8s/istio/`, `infra/k8s/opa/ext-authz-filter.yaml`, the `istio.io/dataplane-mode: ambient` namespace label (`meshEnroll` in `infra/helm/namespaces/values.yaml`), the `istioctl` pin in `mise.toml`, and the allow rules for the tunnel port 15008. Kyverno is removed by EGC-D-7: its Application `infra/argocd/apps/kyverno.yaml`, its AppProject `infra/argocd/projects/kyverno.yaml`, its namespace in `infra/helm/namespaces/values.yaml`, the `inject-seccomp-profile` ClusterPolicy and its conftest policy `kyvernopolicy.rego`. ADR-INFRA-008 moves to `docs/archive/`.
 
-Added: one Envoy Gateway Helm release, one `GatewayClass`, the `Gateway` moved to that class, three `HTTPRoute` objects in place of one, three `SecurityPolicy` objects, one `ClientTrafficPolicy`, one `EnvoyProxy`, NetworkPolicies rewritten on real ports, Cilium values for encryption and for kube-proxy replacement, rewritten conftest policies and BATS suites, one new decision record and amendments to six, and a new tutorial set.
+Added: one Envoy Gateway Helm release, one `GatewayClass`, the `Gateway` moved to that class, three `HTTPRoute` objects in place of one, whose rules send API calls to the register server and everything else to the frontend (EGC-D-9), three `SecurityPolicy` objects, one `ClientTrafficPolicy`, one `EnvoyProxy` with an access-log format that omits the path, the `opa-system` namespace with OPA and one `ReferenceGrant` (EGC-D-10), NetworkPolicies rewritten on real ports, Cilium values for encryption and for kube-proxy replacement, workspace records in PostgreSQL with a local chart that creates register's database (EGC-D-8), rewritten conftest policies and BATS suites, one new decision record and amendments to the others, and a new tutorial set.
 
 ## 3. Design
 
@@ -37,20 +37,20 @@ Added: one Envoy Gateway Helm release, one `GatewayClass`, the `Gateway` moved t
 ```
 Internet ──HTTPS 443──▶ Envoy Gateway proxy pod            strip x-user-*, validate JWT, inject claim
                          (namespace register, EGC-D-1)       headers, path authorization, OPA call
-                              │ HTTP, pod to pod, port 8080
-                              ▼
-                         frontend (nginx)                   serves the SPA, proxies API calls by Accept header
-                              │ port 8090
-                              ▼
-                         register ──8080──▶ irmin            one Cilium rule per port
-                              ├──5432──▶ postgresql (infra)
-                              └──8080──▶ spicedb (infra)
+                              │                       │
+                              │ 8080                  │ 8090: /w/ without text/html in Accept,
+                              │ files and             │ /workspaces, /distribution, /health, /docs
+                              │ browser navigation    │ (EGC-D-9)
+                              ▼                       ▼
+                         frontend (nginx)        register ──8080──▶ irmin            one Cilium rule per port
+                                                      ├──5432──▶ postgresql (infra)   workspace records (EGC-D-8)
+                                                      └──8080──▶ spicedb (infra)
 
-                         Envoy Gateway ──9191──▶ opa         external authorization call
-                         Envoy Gateway ──8080──▶ keycloak    fetch of the token signing keys
+                         Envoy Gateway ──9191──▶ opa (opa-system, EGC-D-10)   external authorization call
+                         Envoy Gateway ──8080──▶ keycloak (infra)             fetch of the token signing keys
 ```
 
-Cilium sees every hop with its real source pod, destination pod and port. The per-service rules already written in `infra/k8s/network-policy/register.yaml` become the enforced controls.
+Cilium sees every hop with its real source pod, destination pod and port. The per-service rules already written in `infra/k8s/network-policy/register.yaml` become the enforced controls. The frontend has no connection to register: its image still holds proxy rules for the API paths, which Docker Compose uses, and in the cluster no request reaches them.
 
 The hops below the proxy are plain HTTP when this plan lands. PLAN-TLS adds TLS to each of them.
 
@@ -63,6 +63,8 @@ Three facts about Envoy Gateway shape the resources below.
 - **One `SecurityPolicy` per route.** When two policies target the same route, Envoy Gateway accepts the older one and marks the other `Conflicted`. Each route therefore carries one policy holding every setting for it. Check V-12.
 - **Header removal runs before the route is chosen.** Today the three identity headers are removed before any filter runs. A `RequestHeaderModifier` on a route is not known to run that early, so the removal is a `ClientTrafficPolicy` on the Gateway, whose `earlyRequestHeaders` setting acts before routing. Check V-10.
 - **The external-authorization filter is moved behind the token filter.** Envoy Gateway's default order runs external authorization before JWT validation. OPA would then receive no `x-user-roles` header and deny. An `EnvoyProxy` resource places it after the authorization filter. Check V-11.
+- **A route rule chooses the backend by path and by header (EGC-D-9).** At tag `v1.8.6`, `internal/gatewayapi/route.go` translates a header match of type `RegularExpression` into Envoy's `safe_regex`, which must match the whole header value. A browser sends `Accept: text/html,application/xhtml+xml,…`, so the expression is `(?i).*text/html.*`, the rule the frontend image's nginx applies. `internal/gatewayapi/sort.go` orders rules on the same path by the number of header matches, so the `/w/` rule with the header is tried before the `/w/` rule without it.
+- **The default access log writes the path.** `internal/xds/translator/accesslog.go` at `v1.8.6` logs `"x-envoy-origin-path": "%REQ(X-ENVOY-ORIGINAL-PATH?:PATH)%"`. A `/w/{key}` path holds the workspace key, a credential under register's ADR-021. The `EnvoyProxy` sets a format of the same fields without it. Check V-19.
 
 ```yaml
 # infra/k8s/gateway/gatewayclass.yaml  (new)
@@ -148,8 +150,45 @@ spec:
         pod:
           securityContext:                   # the register namespace enforces the restricted
             seccompProfile:                  # Pod Security level, which requires this profile
-              type: RuntimeDefault           # (EGC-D-7)
+              type: RuntimeDefault
+  telemetry:
+    accessLog:
+      settings:
+        # Envoy Gateway's default fields without x-envoy-origin-path. A capability
+        # URL's path is the workspace key, so no field names the path. route_name
+        # records which class of path a request took (ADR-INFRA-018 §1).
+        - format:
+            type: JSON
+            json:
+              start_time: "%START_TIME%"
+              method: "%REQ(:METHOD)%"
+              protocol: "%PROTOCOL%"
+              response_code: "%RESPONSE_CODE%"
+              response_flags: "%RESPONSE_FLAGS%"
+              response_code_details: "%RESPONSE_CODE_DETAILS%"
+              connection_termination_details: "%CONNECTION_TERMINATION_DETAILS%"
+              upstream_transport_failure_reason: "%UPSTREAM_TRANSPORT_FAILURE_REASON%"
+              bytes_received: "%BYTES_RECEIVED%"
+              bytes_sent: "%BYTES_SENT%"
+              duration: "%DURATION%"
+              x-envoy-upstream-service-time: "%RESP(X-ENVOY-UPSTREAM-SERVICE-TIME)%"
+              x-forwarded-for: "%REQ(X-FORWARDED-FOR)%"
+              user-agent: "%REQ(USER-AGENT)%"
+              x-request-id: "%REQ(X-REQUEST-ID)%"
+              ":authority": "%REQ(:AUTHORITY)%"
+              upstream_host: "%UPSTREAM_HOST%"
+              upstream_cluster: "%UPSTREAM_CLUSTER%"
+              upstream_local_address: "%UPSTREAM_LOCAL_ADDRESS%"
+              downstream_local_address: "%DOWNSTREAM_LOCAL_ADDRESS%"
+              downstream_remote_address: "%DOWNSTREAM_REMOTE_ADDRESS%"
+              requested_server_name: "%REQUESTED_SERVER_NAME%"
+              route_name: "%ROUTE_NAME%"
+          sinks:
+            - type: File
+              file: { path: /dev/stdout }
 ```
+
+The `telemetry.accessLog` fields are those of `api/v1alpha1/envoyproxy_accesslogging_types.go` at `v1.8.6`: `settings[].format` with `type: JSON` and a `json` map, and `sinks[]` of `type: File` with `file.path`. The field list is the default map of `accesslog.go` with its one path entry removed.
 
 If the pinned version does not accept an `EnvoyProxy` referenced from a Gateway, the same resource is referenced from the `GatewayClass` and lives in `envoy-gateway-system`.
 
@@ -163,11 +202,19 @@ metadata:
 spec:
   parentRefs: [{ name: register-ingress }]
   rules:
+    # A browser opening a capability URL gets the SPA shell from nginx.
+    - matches:
+        - path: { type: PathPrefix, value: /w/ }
+          headers:
+            - { type: RegularExpression, name: Accept, value: "(?i).*text/html.*" }
+      backendRefs: [{ name: frontend, port: 8080 }]
+    # API calls go to the register server, which trusts the identity headers
+    # only because they come from this proxy (ADR-INFRA-007 §1, §2).
     - matches:
         - path: { type: PathPrefix, value: /w/ }
         - path: { type: Exact, value: /workspaces }
         - path: { type: Exact, value: /health }
-      backendRefs: [{ name: frontend, port: 8080 }]
+      backendRefs: [{ name: register, port: 8090 }]
 ---
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: SecurityPolicy
@@ -195,7 +242,9 @@ spec:
           - { claim: realm_access.roles, header: x-user-roles }
   extAuth:
     grpc:
-      backendRefs: [{ name: opa, port: 9191 }]      # grpcPort in infra/helm/opa/values.yaml
+      # grpcPort in infra/helm/opa/values.yaml. The ReferenceGrant in opa-system
+      # permits this reference (ADR-INFRA-002 §4).
+      backendRefs: [{ name: opa, namespace: opa-system, port: 9191 }]
     timeout: 100ms                                  # the 0.1s of today's ext-authz-filter.yaml
     # failOpen: false means OPA unavailability → 403, not allow.
     # Consequence: OPA must have ≥2 replicas + PDB (ADR-INFRA-002).
@@ -241,6 +290,11 @@ metadata:
 spec:
   parentRefs: [{ name: register-ingress }]
   rules:
+    # The API paths that need a token (ADR-INFRA-007 §2).
+    - matches:
+        - path: { type: PathPrefix, value: /distribution }
+        - path: { type: PathPrefix, value: /docs }
+      backendRefs: [{ name: register, port: 8090 }]
     - matches:
         - path: { type: PathPrefix, value: / }
       backendRefs: [{ name: frontend, port: 8080 }]
@@ -277,7 +331,7 @@ spec:
             scopes: []            # a validated token is the whole condition, as requestPrincipals: ["*"] is today
   extAuth:                        # the same OPA call as on the public route; replaces infra/k8s/opa/ext-authz-filter.yaml
     grpc:
-      backendRefs: [{ name: opa, port: 9191 }]
+      backendRefs: [{ name: opa, namespace: opa-system, port: 9191 }]
     timeout: 100ms
     # failOpen: false means OPA unavailability → 403, not allow.
     # Consequence: OPA must have ≥2 replicas + PDB (ADR-INFRA-002).
@@ -285,6 +339,27 @@ spec:
     bodyToExtAuth:
       maxRequestBytes: 8192
 ```
+
+```yaml
+# infra/k8s/gateway/referencegrant.yaml  (new)
+# Lets the SecurityPolicies in register name the OPA Service in opa-system. Without
+# it the external-authorization backend does not resolve, and with failOpen: false
+# every request on the two OPA-calling routes is refused (ADR-INFRA-002 §4).
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: allow-register-securitypolicies
+  namespace: opa-system
+spec:
+  from:
+    - { group: gateway.envoyproxy.io, kind: SecurityPolicy, namespace: register }
+  to:
+    - { group: "", kind: Service, name: opa }
+```
+
+The grant is required by `internal/gatewayapi/validate.go` at `v1.8.6`, which refuses a backend in another namespace with "backend ref to %s %s/%s not permitted by any ReferenceGrant". The controller resolves the Service only because `opa-system` is in its watch list (§3.5). `internal/provider/kubernetes/kubernetes.go` caches Services, EndpointSlices and ConfigMaps for the watched namespaces and its own. The version `v1beta1` is not read from the CRDs Envoy Gateway v1.8.6 installs. Check V-18 reads the version they serve, and the manifest takes that one.
+
+The admin route keeps `frontend:8080` as its backend. Its policy refuses every request, so the backend is never reached.
 
 The token settings appear in two policies, because a route takes one policy and two routes need them. Both carry the `issuer-sync` annotation of ADR-INFRA-001 §2.
 
@@ -309,7 +384,7 @@ resource "helm_release" "cilium" {
     name  = "cni.exclusive"
     value = "true"
   }
-  # Node-to-node encryption (EGC-D-3).
+  # Node-to-node encryption (ADR-INFRA-018 §5).
   set {
     name  = "encryption.enabled"
     value = "true"
@@ -318,7 +393,7 @@ resource "helm_release" "cilium" {
     name  = "encryption.type"
     value = "wireguard"
   }
-  # Cilium replaces kube-proxy (EGC-D-2).
+  # Cilium replaces kube-proxy (ADR-INFRA-018 §5).
   set {
     name  = "kubeProxyReplacement"
     value = "true"
@@ -366,7 +441,7 @@ With kube-proxy replacement on, k3s starts without kube-proxy. In `infra/terrafo
 In `infra/terraform/envs/hetzner/cloud-init.yaml` one key joins `/etc/rancher/k3s/config.yaml` after `disable-network-policy: true`:
 
 ```yaml
-      # Disable k3s's kube-proxy — Cilium replaces it (EGC-D-2).
+      # Disable k3s's kube-proxy — Cilium replaces it (ADR-INFRA-018 §5).
       disable-kube-proxy: true
 ```
 
@@ -375,9 +450,9 @@ k3s servicelb stays, and check V-6 runs it against the new datapath.
 NetworkPolicies in `infra/k8s/network-policy/register.yaml`:
 
 - Kept: `default-deny-all`, `allow-egress-dns`.
-- Kept and now enforced: `allow-egress-register-to-irmin`, `allow-ingress-irmin-from-register`, `allow-egress-frontend-to-register`, `allow-egress-postgres`, `allow-egress-keycloak`, `allow-egress-spicedb`.
-- Removed: `allow-hbone-intra-namespace`, `allow-ingress-from-waypoint`, `allow-ingress-opa-from-waypoint`, `allow-egress-waypoint-to-opa`, `allow-egress-waypoint-to-register`, `allow-egress-waypoint-to-istiod`, `allow-egress-ingress-gateway-to-istiod`, `allow-ingress-frontend-from-waypoint`.
-- Removed, subject to check V-4: the three `allow-ingress-*-healthcheck` CiliumNetworkPolicies, whose source `169.254.7.127/32` was ztunnel's rewritten probe address.
+- Kept and now enforced: `allow-egress-register-to-irmin`, `allow-ingress-irmin-from-register`, `allow-egress-postgres`, `allow-egress-keycloak`, `allow-egress-spicedb`. `allow-egress-postgres` carries the workspace-record connection of EGC-D-8.
+- Removed: `allow-hbone-intra-namespace`, `allow-ingress-from-waypoint`, `allow-ingress-opa-from-waypoint`, `allow-egress-waypoint-to-opa`, `allow-egress-waypoint-to-register`, `allow-egress-waypoint-to-istiod`, `allow-egress-ingress-gateway-to-istiod`, `allow-ingress-frontend-from-waypoint`, and `allow-egress-frontend-to-register`, because the frontend no longer calls register (EGC-D-9).
+- Removed, subject to check V-4: the four `allow-ingress-*-healthcheck` CiliumNetworkPolicies (OPA, register, Irmin, frontend), whose source `169.254.7.127/32` was ztunnel's rewritten probe address. OPA's moves with OPA: if V-4 fails, its replacement goes to `opa-system`.
 - Added, written for EGC-D-1 as ruled, with the proxy pods in `register`:
 
 ```yaml
@@ -390,23 +465,76 @@ spec:
     - from: [{ podSelector: { matchLabels: { gateway.envoyproxy.io/owning-gateway-name: register-ingress } } }]
       ports: [{ protocol: TCP, port: 8080 }]
 ---
+# The register server trusts the identity headers it receives, so only the pods
+# that validated the token may connect (ADR-INFRA-007 §1).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
-metadata: { name: allow-ingress-opa-from-gateway, namespace: register }
-spec:
-  podSelector: { matchLabels: { app.kubernetes.io/name: opa } }
-  ingress:
-    - from: [{ podSelector: { matchLabels: { gateway.envoyproxy.io/owning-gateway-name: register-ingress } } }]
-      ports: [{ protocol: TCP, port: 9191 }]
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: { name: allow-ingress-register-from-frontend, namespace: register }
+metadata: { name: allow-ingress-register-from-gateway, namespace: register }
 spec:
   podSelector: { matchLabels: { app.kubernetes.io/name: register } }
   ingress:
-    - from: [{ podSelector: { matchLabels: { app.kubernetes.io/name: frontend } } }]
+    - from: [{ podSelector: { matchLabels: { gateway.envoyproxy.io/owning-gateway-name: register-ingress } } }]
       ports: [{ protocol: TCP, port: 8090 }]
+```
+
+OPA's rules are in their own file, for the `opa-system` namespace of EGC-D-10:
+
+```yaml
+# infra/k8s/network-policy/opa-system.yaml  (new)
+# Network policy for the opa-system namespace. OPA answers the edge proxy's
+# external-authorization call and makes no call of its own (ADR-INFRA-002 §4).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: opa-system
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+# Every default-deny namespace resolves names (ADR-INFRA-004 §5).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-egress-dns
+  namespace: opa-system
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to: []
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# Only the edge proxy pods in register reach OPA, on its gRPC port.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-opa-from-gateway
+  namespace: opa-system
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: opa
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: register
+          podSelector:
+            matchLabels:
+              gateway.envoyproxy.io/owning-gateway-name: register-ingress
+      ports:
+        - protocol: TCP
+          port: 9191
 ```
 
 The `world → 443` CiliumNetworkPolicy of ADR-INFRA-013 §3 is replaced in `register.yaml`. It selects the proxy pods by the owning-gateway label, and it admits the proxy's container port. Envoy Gateway runs the proxy unprivileged, so a listener on a port below 1024 is served from a container port 10000 higher, and the listener on 443 is served from 10443 (vendor documentation, §10). Cilium matches the pod's port after the Service is translated, so the rule names 10443. Check V-17 reads the port from the running pod.
@@ -440,7 +568,7 @@ spec:
 
 The `HETZNER NOTE` of today's rule is kept as its last comment paragraph.
 
-`default-deny-all` in `register` denies egress too, so the proxy pods need each destination named. They have four: the frontend, OPA, Keycloak for the signing keys, and their own controller, which sends them their configuration.
+`default-deny-all` in `register` denies egress too, so the proxy pods need each destination named. They have five: the frontend, the register server, OPA in `opa-system`, Keycloak for the signing keys, and their own controller, which sends them their configuration.
 
 ```yaml
 # infra/k8s/network-policy/envoy-gateway.yaml  (new)
@@ -453,7 +581,11 @@ spec:
   egress:
     - to: [{ podSelector: { matchLabels: { app.kubernetes.io/name: frontend } } }]
       ports: [{ protocol: TCP, port: 8080 }]
-    - to: [{ podSelector: { matchLabels: { app.kubernetes.io/name: opa } } }]
+    - to: [{ podSelector: { matchLabels: { app.kubernetes.io/name: register } } }]
+      ports: [{ protocol: TCP, port: 8090 }]
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: opa-system } }
+          podSelector: { matchLabels: { app.kubernetes.io/name: opa } }
       ports: [{ protocol: TCP, port: 9191 }]
     - to:
         - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: infra } }
@@ -465,7 +597,7 @@ spec:
 
 The `envoy-gateway-system` namespace gets no policy from this plan. No policy selects the controller pod, so it accepts the proxy's connection, as the pods of `cert-manager` and `kube-system` accept theirs today.
 
-If check V-5 fails and EGC-D-1 falls back, the three `from` clauses above gain a `namespaceSelector` for `envoy-gateway-system`, and `allow-egress-gateway` moves to that namespace.
+If check V-5 fails and EGC-D-1 falls back, every `from` clause above that selects the proxy pods names the namespace `envoy-gateway-system` in its `namespaceSelector`, and `allow-egress-gateway` moves to that namespace.
 
 NetworkPolicies in `infra/k8s/network-policy/infra.yaml`:
 
@@ -549,9 +681,11 @@ In `infra/terraform/modules/platform/main.tf` the section `# ── Istio ambien
 ```hcl
 # ── Envoy Gateway — edge proxy ────────────────────────────────────────────────
 
-# Gateway Namespace Mode (EGC-D-1): the proxy Deployment for a Gateway runs in
-# the Gateway's own namespace. The controller watches only the listed
+# Gateway Namespace Mode (ADR-INFRA-018 §3): the proxy Deployment for a Gateway
+# runs in the Gateway's own namespace. The controller watches only the listed
 # namespaces and receives a namespace-scoped Role in each, besides its own.
+# opa-system is listed because the controller resolves the OPA Service the
+# SecurityPolicies name only in a watched namespace (ADR-INFRA-002 §4).
 resource "helm_release" "envoy_gateway" {
   depends_on       = [helm_release.cilium]
   name             = "eg"
@@ -568,7 +702,7 @@ resource "helm_release" "envoy_gateway" {
           type = "Kubernetes"
           kubernetes = {
             deploy = { type = "GatewayNamespace" }
-            watch  = { type = "Namespaces", namespaces = ["register"] }
+            watch  = { type = "Namespaces", namespaces = ["register", "opa-system"] }
           }
         }
       }
@@ -651,13 +785,31 @@ The namespaces chart drops mesh enrollment:
       warn: restricted
 ```
 
+- `infra/helm/namespaces/values.yaml` gains the namespace OPA moves to (EGC-D-10). The `limitRange` values are those of the `register` entry:
+
+```yaml
+  # opa-system — OPA, which answers the edge proxy's external-authorization
+  # call. Apart from the application so that what deploys the application
+  # cannot change the policy (ADR-INFRA-002 §4).
+  - name: opa-system
+    podSecurity:
+      enforce: restricted
+      audit: restricted
+      warn: restricted
+    limitRange:
+      defaultCpu: 500m
+      defaultMemory: 512Mi
+      defaultRequestCpu: 100m
+      defaultRequestMemory: 128Mi
+```
+
 - `infra/helm/namespaces/Chart.yaml` changes its description to `Declares cluster namespaces with Pod Security admission labels. Managed by ArgoCD — do not apply manually.`
 - `infra/helm/namespaces/values-infra-no-mesh.yaml` is deleted. It opted `infra` out of the mesh.
 - `infra/helm/namespaces/values.yaml` loses the `kyverno` entry and its comment block, from `# kyverno — admission controller namespace.` to the end of that entry (EGC-D-7).
 
 ### 3.6 Where the proxy pods run
 
-By default Envoy Gateway runs the proxy Deployment for every Gateway in its controller's namespace. Gateway Namespace Mode (`config.envoyGateway.provider.kubernetes.deploy.type: GatewayNamespace`) runs it in the Gateway's own namespace. The mode exists on the 1.8 line. With an explicit list of watched namespaces the controller gets a namespace-scoped Role in each one. EGC-D-1 rules this mode with the list `[register]`.
+By default Envoy Gateway runs the proxy Deployment for every Gateway in its controller's namespace. Gateway Namespace Mode (`config.envoyGateway.provider.kubernetes.deploy.type: GatewayNamespace`) runs it in the Gateway's own namespace. The mode exists on the 1.8 line. With an explicit list of watched namespaces the controller gets a namespace-scoped Role in each one. EGC-D-1 rules this mode, and the list is `[register, opa-system]`: `register` for the Gateway and its proxy, `opa-system` for the OPA Service (EGC-D-10).
 
 The proxy pod meets the `restricted` Pod Security level that `register` enforces. In the source at tag `v1.8.6`, `internal/infrastructure/kubernetes/proxy/resource.go` builds the security context of the `envoy` container and of the `shutdown-manager` container from `resource.DefaultSecurityContext()`. That function in `internal/infrastructure/kubernetes/resource/resource.go` sets `AllowPrivilegeEscalation: false`, drops all capabilities, sets `RunAsNonRoot: true` and `SeccompProfile.Type: RuntimeDefault`. Both containers also run as user and group 65532. A user-supplied container security context is merged over these defaults and never replaces them. The pod-level security context comes from the `EnvoyProxy`'s `provider.kubernetes.envoyDeployment.pod.securityContext` (`resource_provider.go`, `SecurityContext: deploymentConfig.Pod.SecurityContext`). §3.2 sets the seccomp profile there as well, so the requirement is stated in this repository and not only in the controller's defaults. Check V-5 confirms it on the running pod.
 
@@ -683,9 +835,10 @@ spec:
     targetRevision: HEAD
     # Deploys all raw Kubernetes manifests under infra/k8s/:
     #   gateway/        — GatewayClass, Gateway, Certificate, HTTPRoutes,
-    #                     SecurityPolicies, ClientTrafficPolicy, EnvoyProxy
+    #                     SecurityPolicies, ClientTrafficPolicy, EnvoyProxy,
+    #                     ReferenceGrant (opa-system)
     #   network-policy/ — NetworkPolicy and CiliumNetworkPolicy rules
-    #                     (register, infra and argocd namespaces)
+    #                     (register, opa-system, infra and argocd namespaces)
     #   cert-manager/   — the self-signed ClusterIssuer
     #   rbac/           — Role definitions (viewer, deployer, ci-authz)
     # Uses a directory glob so adding a new manifest file is sufficient —
@@ -705,11 +858,56 @@ spec:
 
 The rename needs no migration. Phase 0b removes the cluster, and the new one never held `mesh-policy`.
 
-Two comments name the old Application. In `infra/argocd/apps/namespaces.yaml` the wave legend becomes `#   0 namespaces → 2 postgresql` / `#   → 3 keycloak/spicedb/opa/edge-policy → 4 register/irmin/frontend`. Wave 1 held only Kyverno and is left empty, so no other Application's wave changes. In `infra/argocd/apps/opa.yaml` the wave comment becomes `# Wave 3: platform service — synced alongside edge-policy so the OPA` / `# deployment exists when the fail-closed SecurityPolicy is applied.`
+Two comments name the old Application. In `infra/argocd/apps/namespaces.yaml` the wave legend becomes `#   0 namespaces → 2 postgresql` / `#   → 3 keycloak/spicedb/register-db/opa/edge-policy → 4 register/irmin/frontend`. Wave 1 held only Kyverno and is left empty, so no other Application's wave changes. In `infra/argocd/apps/opa.yaml` the wave comment becomes `# Wave 3: platform service — synced alongside edge-policy so the OPA` / `# deployment exists when the fail-closed SecurityPolicy is applied.`
 
-**The AppProject whitelist change** (decision trigger 1, presented in phase 0a), in `infra/argocd/projects/platform.yaml`:
+`infra/argocd/apps/opa.yaml` also changes its destination (EGC-D-10). The chart writes every object into `.Release.Namespace`, so the destination is the only change:
 
-- The description becomes `Platform concerns: namespace provisioning, edge policy, network policy, OPA. Creates Namespace, ClusterIssuer and GatewayClass (cluster-scoped).`
+```yaml
+  destination:
+    server: https://kubernetes.default.svc
+    # OPA runs apart from the application: no project that deploys into
+    # register can change it (ADR-INFRA-002 §4).
+    namespace: opa-system
+```
+
+`infra/argocd/apps/register-db.yaml` (new) deploys the chart of §3.12 that creates register's database:
+
+```yaml
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: register-db
+  namespace: argocd
+  annotations:
+    # Wave 3: the Job needs PostgreSQL (wave 2), and register (wave 4) needs
+    # the database. Wave legend: see namespaces.yaml.
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  # infra project: the Job runs in the infra namespace, where the PostgreSQL
+  # superuser's Secret is (ADR-INFRA-006).
+  project: infra
+  source:
+    repoURL: git@github.com:risquanter/register-infra.git
+    targetRevision: HEAD
+    path: infra/helm/register-db
+    helm:
+      releaseName: register-db
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: infra
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=false
+```
+
+The `infra` AppProject already allows the namespace `infra` and the kind `batch/Job`, so it does not change.
+
+**The AppProject whitelist change** (decision trigger 1, approved on 2026-11-17), in `infra/argocd/projects/platform.yaml`:
+
+- The description becomes `Platform concerns: namespace provisioning, edge policy, network policy, OPA in opa-system. Creates Namespace, ClusterIssuer and GatewayClass (cluster-scoped).`
 - `clusterResourceWhitelist` loses `kyverno.io/ClusterPolicy` and its comment (EGC-D-7), and gains:
 
 ```yaml
@@ -718,7 +916,14 @@ Two comments name the old Application. In `infra/argocd/apps/namespaces.yaml` th
       kind: GatewayClass
 ```
 
-- `destinations` loses the `istio-system` entry and the `kyverno` entry, each with its comment. The `register` entry's comment becomes `# Edge policy, network policy and OPA target register`. The `argocd` entry's comment becomes `# argocd namespace NetworkPolicies`.
+- `destinations` loses the `istio-system` entry and the `kyverno` entry, each with its comment. The `register` entry's comment becomes `# Edge policy and network policy target register`. The `argocd` entry's comment becomes `# argocd namespace NetworkPolicies`. One entry is added after `register` (EGC-D-10):
+
+```yaml
+    # OPA, its NetworkPolicies, the ReferenceGrant for it, and the LimitRange
+    # the namespaces chart writes
+    - server: https://kubernetes.default.svc
+      namespace: opa-system
+```
 - `namespaceResourceWhitelist` loses `networking.istio.io/EnvoyFilter`, `security.istio.io/RequestAuthentication`, `security.istio.io/AuthorizationPolicy` and `security.istio.io/PeerAuthentication`. It gains:
 
 ```yaml
@@ -728,6 +933,9 @@ Two comments name the old Application. In `infra/argocd/apps/namespaces.yaml` th
       kind: ClientTrafficPolicy
     - group: gateway.envoyproxy.io
       kind: EnvoyProxy
+    # Lets the SecurityPolicies in register name OPA in opa-system
+    - group: gateway.networking.k8s.io
+      kind: ReferenceGrant
 ```
 
   Its comment becomes `# Broad enough for edge policy + OPA + network policy + RBAC.`
@@ -738,7 +946,7 @@ In `infra/argocd/projects/app.yaml` the description's "Cannot create cluster-sco
 
 ### 3.8 Static checks
 
-Three conftest policies replace `envoyfilter.rego`, `peerauthentication.rego`, `requestauthentication.rego` and `authorizationpolicy.rego` in phase 2. Each invariant of the four deleted policies that still has a subject is carried over. The header-removal rule of `envoyfilter.rego` moves to `gateway.rego`. The audience and `sub` mapping rules of `requestauthentication.rego` move to `securitypolicy.rego`. So do the identity-header DENY guard and the ALLOW-without-principal rule of `authorizationpolicy.rego`. `peerauthentication.rego` has no subject left. The three files below were run on 2026-11-15 against the manifests of §3.2 and passed, and against a fixture breaking each rule once, where each rule failed with its own message.
+Three conftest policies replace `envoyfilter.rego`, `peerauthentication.rego`, `requestauthentication.rego` and `authorizationpolicy.rego` in phase 2. Each invariant of the four deleted policies that still has a subject is carried over. The header-removal rule of `envoyfilter.rego` moves to `gateway.rego`. The audience and `sub` mapping rules of `requestauthentication.rego` move to `securitypolicy.rego`. So do the identity-header DENY guard and the ALLOW-without-principal rule of `authorizationpolicy.rego`. `peerauthentication.rego` has no subject left. The three files below were run on 2026-11-15 against the manifests of §3.2 and passed, and against a fixture breaking each rule once, where each rule failed with its own message. Six rules were added on 2026-11-17 and have not been run: in `securitypolicy.rego` the OPA reference (EGC-D-10), in `httproute.rego` the allowed backends and the Accept match on the public route (EGC-D-9), in `gateway.rego` the two access-log rules, and in `combined/edge.rego` the ReferenceGrant rule. Phase 2 runs them the same way before the phase closes.
 
 ```rego
 # tests/conftest/policy/securitypolicy.rego  (new)
@@ -807,6 +1015,21 @@ deny contains msg if {
 	input.spec.extAuth
 	object.get(input.spec.extAuth, "failOpen", null) != false
 	msg := sprintf("SecurityPolicy '%s' extAuth must set failOpen: false explicitly (ADR-INFRA-002)", [input.metadata.name])
+}
+
+# OPA runs in opa-system, apart from the application (ADR-INFRA-002 §4). A
+# reference to any other backend sends the authorization call somewhere else.
+deny contains msg if {
+	input.kind == "SecurityPolicy"
+	ref := input.spec.extAuth.grpc.backendRefs[_]
+	not is_opa_in_opa_system(ref)
+	msg := sprintf("SecurityPolicy '%s' calls %v for external authorization — it must call the Service opa in opa-system on port 9191 (ADR-INFRA-002 §4)", [input.metadata.name, ref])
+}
+
+is_opa_in_opa_system(ref) if {
+	ref.name == "opa"
+	ref.namespace == "opa-system"
+	ref.port == 9191
 }
 
 deny contains msg if {
@@ -878,6 +1101,31 @@ deny contains msg if {
 	missing := required - paths
 	count(missing) > 0
 	msg := sprintf("HTTPRoute register-admin is missing the matches %v", [missing])
+}
+
+# Each rule sends to the file server or to the API server (ADR-INFRA-007 §2).
+allowed_backends := {{"name": "frontend", "port": 8080}, {"name": "register", "port": 8090}}
+
+deny contains msg if {
+	input.kind == "HTTPRoute"
+	ref := input.spec.rules[_].backendRefs[_]
+	not {"name": ref.name, "port": ref.port} in allowed_backends
+	msg := sprintf("HTTPRoute '%s' sends to %s:%v — a rule sends to frontend:8080 or register:8090", [input.metadata.name, ref.name, ref.port])
+}
+
+# On the public route the frontend receives browser navigation only. A /w/
+# match without the Accept rule would send the SPA's API calls to nginx, whose
+# connection to register Cilium drops (ADR-INFRA-007 §2).
+html_accept := {"type": "RegularExpression", "name": "Accept", "value": "(?i).*text/html.*"}
+
+deny contains msg if {
+	input.kind == "HTTPRoute"
+	input.metadata.name == "register-public"
+	rule := input.spec.rules[_]
+	rule.backendRefs[_].name == "frontend"
+	match := rule.matches[_]
+	not html_accept in object.get(match, "headers", [])
+	msg := sprintf("HTTPRoute register-public sends %v to the frontend without the Accept match %v", [match.path, html_accept])
 }
 
 # Every route attaches to the one front door.
@@ -961,6 +1209,24 @@ orders_ext_authz_after_rbac if {
 	entry.after == "envoy.filters.http.rbac"
 }
 
+# The default access-log format writes the request path, and a capability
+# URL's path is the workspace key (ADR-INFRA-018 §1). The EnvoyProxy sets its
+# own format, and no value in it names a path.
+deny contains msg if {
+	input.kind == "EnvoyProxy"
+	count(object.get(input.spec, ["telemetry", "accessLog", "settings"], [])) == 0
+	msg := sprintf("EnvoyProxy '%s' has no access-log settings — the default format logs x-envoy-origin-path, which holds the workspace key", [input.metadata.name])
+}
+
+deny contains msg if {
+	input.kind == "EnvoyProxy"
+	setting := input.spec.telemetry.accessLog.settings[_]
+	walk(object.get(setting, "format", {}), [_, value])
+	is_string(value)
+	contains(upper(value), "PATH")
+	msg := sprintf("EnvoyProxy '%s' access-log format names a path (%s) — a capability URL's path is the workspace key", [input.metadata.name, value])
+}
+
 # A client-sent identity header is removed before routing. A removal that
 # leaves one of the three lets the client forge it (register ADR-012 §6).
 identity_headers := {"x-user-id", "x-user-email", "x-user-roles"}
@@ -1019,6 +1285,33 @@ header_removal_targets(name) if {
 	ctp.spec.targetRefs[_].name == name
 	removed := {lower(h) | h := ctp.spec.headers.earlyRequestHeaders.remove[_]}
 	{"x-user-id", "x-user-email", "x-user-roles"} - removed == set()
+}
+
+# A SecurityPolicy that names a Service in another namespace needs a
+# ReferenceGrant there. Without one the backend does not resolve, and with
+# failOpen: false every request on the route is refused (ADR-INFRA-002 §4).
+deny contains msg if {
+	p := docs[_]
+	p.kind == "SecurityPolicy"
+	ref := p.spec.extAuth.grpc.backendRefs[_]
+	target_ns := object.get(ref, "namespace", p.metadata.namespace)
+	target_ns != p.metadata.namespace
+	not reference_granted(p.metadata.namespace, target_ns, ref.name)
+	msg := sprintf("SecurityPolicy '%s' names Service %s/%s and no ReferenceGrant in %s permits it", [p.metadata.name, target_ns, ref.name, target_ns])
+}
+
+reference_granted(from_ns, to_ns, name) if {
+	grant := docs[_]
+	grant.kind == "ReferenceGrant"
+	grant.metadata.namespace == to_ns
+	from := grant.spec.from[_]
+	from.group == "gateway.envoyproxy.io"
+	from.kind == "SecurityPolicy"
+	from.namespace == from_ns
+	to := grant.spec.to[_]
+	to.group == ""
+	to.kind == "Service"
+	object.get(to, "name", name) == name
 }
 ```
 
@@ -1122,7 +1415,7 @@ security_policy() {
 # the headers the proxy forwards upstream. --tail=-1 because a selector limits
 # kubectl logs to ten lines per pod otherwise.
 opa_headers_for() {
-    kubectl -n register logs -l app.kubernetes.io/name=opa --since=2m --tail=-1 2>/dev/null \
+    kubectl -n opa-system logs -l app.kubernetes.io/name=opa --since=2m --tail=-1 2>/dev/null \
         | grep -F "$1" | tail -n1 \
         | jq -c '.input.attributes.request.http.headers // empty' 2>/dev/null
 }
@@ -1137,7 +1430,7 @@ The decision log's field names (`input.attributes.request.http.headers`) are tho
 
 #### `tests/bats/header-security.bats`
 
-Kept unchanged: 2.1, 2.2, 2.3, 2.4, 3.1, 3.2, 3.3, 4.1. The suite gains `load "helpers/register-probe"` for the shared helpers. The header comment's first paragraph names the defence layers as: removal at the Gateway, token validation, header injection from the validated token, and Cilium admitting the application only from the frontend.
+Kept unchanged: 2.1, 2.2, 2.3, 2.4, 3.1, 3.2, 3.3, 4.1. The suite gains `load "helpers/register-probe"` for the shared helpers. The header comment's first paragraph names the defence layers as: removal at the Gateway, token validation, header injection from the validated token, and Cilium admitting the application only from the edge proxy.
 
 Group 1 inspected the waypoint's configuration dump. It is replaced by the state Envoy Gateway reports for each resource, because the proxy image has no shell from which to read its admin port:
 
@@ -1280,7 +1573,7 @@ Group 5 checked the Istio resources. It is replaced:
 
 #### `tests/bats/opa-authz.bats`
 
-Kept unchanged apart from `require_proxy`, `INGRESS` and `-k`: 1.1, 1.2, 2.1, 3.1, 3.2, 4.1, 4.2, 5.1 to 5.4, 6.1, 6.2, 7.1 to 7.4, 8.1, 8.2. The header comment's first line becomes "Tests the live OPA policy through Envoy Gateway's external authorization call."
+Kept unchanged apart from `require_proxy`, `INGRESS` and `-k`: 1.1, 1.2, 2.1, 3.1, 3.2, 4.1, 4.2, 5.1 to 5.4, 6.1, 6.2, 7.1 to 7.4, 8.1, 8.2. In 1.1, 1.2 and 7.1 to 7.4 every `kubectl -n register` that reads OPA's pods or its ConfigMap `opa-policy` becomes `kubectl -n opa-system` (EGC-D-10), and 1.1's name becomes "OPA pod is running in opa-system namespace". The header comment's first line becomes "Tests the live OPA policy through Envoy Gateway's external authorization call."
 
 Tests 1.3 and 1.4 read the EnvoyFilter. They become:
 
@@ -1328,7 +1621,7 @@ The suite gains `load "helpers/register-probe"` for `security_policy`, `opa_head
 
 #### `tests/bats/admin-path-deny.bats`
 
-Today the suite sends `/admin` requests from a pod in the cluster to the register Service, so that the waypoint is on the path and nginx is not. Once this plan lands, a request from a pod in the cluster passes no proxy, and Cilium admits the register pod only from the frontend. The edge is reached only over the ingress. A refusal there is still attributable: nginx answers `/admin` with the SPA shell and status 200, so a 403 can only come from the proxy.
+Today the suite sends `/admin` requests from a pod in the cluster to the register Service, so that the waypoint is on the path and nginx is not. Once this plan lands, a request from a pod in the cluster passes no proxy, and Cilium admits the register pod only from the edge proxy pods. The edge is reached only over the ingress. A refusal there is still attributable: nginx answers `/admin` with the SPA shell and status 200, so a 403 can only come from the proxy.
 
 The header comment is rewritten to say so. Its section "WHY GROUP 2 USES A VALID TOKEN" stays, with "require-jwt" replaced by "a valid token" and "deny-admin-paths" by "register-admin-deny". `load "helpers/register-probe"` stays, for the two policy helpers. `setup` sets `POLICY="register-admin-deny"` and `ROUTE="register-admin"`. `teardown`, `require_waypoint`, `require_register_app` and `waypoint_config_dump` are deleted. `require_policy` becomes:
 
@@ -1444,7 +1737,7 @@ The header comment is rewritten. The probe runs as a pod labelled like the regis
 
 #### `tests/bats/network-isolation.bats`
 
-Kept unchanged: 1.1 to 1.4, 3.5 to 3.8, 3.10 to 3.12, 5.1 and 5.2. The header's layer list becomes: default-deny-all (register and infra), the edge path (proxy → frontend → register, proxy → OPA, proxy → Keycloak), per-service rules on application ports, and the cross-namespace rules. Test 5.1's comment says "(blocked by NetworkPolicy)".
+Kept unchanged: 1.1 to 1.4, 3.5 to 3.8, 3.10 to 3.12, 5.1 and 5.2. The header's layer list becomes: default-deny-all (register, opa-system and infra), the edge path (proxy → frontend, proxy → register, proxy → OPA in opa-system, proxy → Keycloak), per-service rules on application ports, and the cross-namespace rules. Test 5.1's comment says "(blocked by NetworkPolicy)".
 
 Retired, with what they checked: group 2 (the tunnel rules), 3.1 to 3.4 (the waypoint rules), 3.9 (istiod's key fetch), group 4 (the probe-address rules, subject to check V-4), 5.3 and 5.4 (waypoint ports and labels). They are replaced by:
 
@@ -1453,11 +1746,11 @@ Retired, with what they checked: group 2 (the tunnel rules), 3.1 to 3.4 (the way
 #  GROUP 2: The edge path — structural verification
 # ══════════════════════════════════════════════════════════════════════════════
 
-@test "2.1 the proxy may reach the frontend, OPA, Keycloak and its controller" {
+@test "2.1 the proxy may reach the frontend, register, OPA, Keycloak and its controller" {
     local dests
     dests=$(kubectl -n register get networkpolicy allow-egress-gateway -o json 2>/dev/null | jq -r '
         [.spec.egress[] | "\(.ports[0].port)"] | sort | join(",")')
-    [ "$dests" = "18000,8080,8080,9191" ]
+    [ "$dests" = "18000,8080,8080,8090,9191" ]
 }
 
 @test "2.2 the frontend admits the proxy on 8080 only" {
@@ -1466,23 +1759,26 @@ Retired, with what they checked: group 2 (the tunnel rules), 3.1 to 3.4 (the way
         -o jsonpath='{.spec.ingress[0].ports[0].port}')" = "8080" ]
 }
 
-@test "2.3 OPA admits the proxy on 9191 only" {
-    local from_label port
-    from_label=$(kubectl -n register get networkpolicy allow-ingress-opa-from-gateway \
+@test "2.3 OPA in opa-system admits the proxy in register on 9191 only" {
+    local from_ns from_label port
+    from_ns=$(kubectl -n opa-system get networkpolicy allow-ingress-opa-from-gateway \
+        -o jsonpath='{.spec.ingress[0].from[0].namespaceSelector.matchLabels.kubernetes\.io/metadata\.name}' 2>/dev/null || echo "")
+    from_label=$(kubectl -n opa-system get networkpolicy allow-ingress-opa-from-gateway \
         -o jsonpath='{.spec.ingress[0].from[0].podSelector.matchLabels.gateway\.envoyproxy\.io/owning-gateway-name}' 2>/dev/null || echo "")
-    port=$(kubectl -n register get networkpolicy allow-ingress-opa-from-gateway \
+    port=$(kubectl -n opa-system get networkpolicy allow-ingress-opa-from-gateway \
         -o jsonpath='{.spec.ingress[0].ports[0].port}' 2>/dev/null || echo "")
+    [ "$from_ns" = "register" ]
     [ "$from_label" = "register-ingress" ]
     [ "$port" = "9191" ]
 }
 
-@test "2.4 the register application admits the frontend on 8090 only" {
+@test "2.4 the register application admits the edge proxy on 8090 only" {
     local from_label port
-    from_label=$(kubectl -n register get networkpolicy allow-ingress-register-from-frontend \
-        -o jsonpath='{.spec.ingress[0].from[0].podSelector.matchLabels.app\.kubernetes\.io/name}' 2>/dev/null || echo "")
-    port=$(kubectl -n register get networkpolicy allow-ingress-register-from-frontend \
+    from_label=$(kubectl -n register get networkpolicy allow-ingress-register-from-gateway \
+        -o jsonpath='{.spec.ingress[0].from[0].podSelector.matchLabels.gateway\.envoyproxy\.io/owning-gateway-name}' 2>/dev/null || echo "")
+    port=$(kubectl -n register get networkpolicy allow-ingress-register-from-gateway \
         -o jsonpath='{.spec.ingress[0].ports[0].port}' 2>/dev/null || echo "")
-    [ "$from_label" = "frontend" ]
+    [ "$from_label" = "register-ingress" ]
     [ "$port" = "8090" ]
 }
 
@@ -1495,6 +1791,25 @@ Retired, with what they checked: group 2 (the tunnel rules), 3.1 to 3.4 (the way
     hits=$(kubectl get networkpolicy -A -o json 2>/dev/null | jq -r '
         [.items[] | .spec.ingress[]?, .spec.egress[]? | .ports[]? | select(.port == 15008)] | length')
     [ "${hits:-0}" = "0" ]
+}
+
+@test "2.7 no rule lets the frontend reach the register application" {
+    local hits
+    # The register server trusts the identity headers it receives; only the
+    # edge proxy may hand them to it.
+    hits=$(kubectl -n register get networkpolicy -o json 2>/dev/null | jq -r '
+        [.items[] | select(.spec.podSelector.matchLabels["app.kubernetes.io/name"] == "frontend")
+         | .spec.egress[]? | .to[]? | select(.podSelector.matchLabels["app.kubernetes.io/name"] == "register")]
+        | length')
+    [ "${hits:-0}" = "0" ]
+}
+
+@test "2.8 opa-system denies by default in both directions" {
+    local types
+    types=$(kubectl -n opa-system get networkpolicy default-deny-all \
+        -o jsonpath='{.spec.policyTypes[*]}' 2>/dev/null || echo "")
+    [[ " $types " == *" Ingress "* ]]
+    [[ " $types " == *" Egress "* ]]
 }
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -1522,7 +1837,7 @@ Retired, with what they checked: group 2 (the tunnel rules), 3.1 to 3.4 (the way
 @test "6.3 a register pod cannot call the register application" {
     local out="${BATS_TEST_TMPDIR}/register-8090"
     register_probe netiso-probe GET /health "$out" || skip "probe pod did not complete"
-    # Only the frontend may call register. The probe carries register's label,
+    # Only the edge proxy may call register. The probe carries register's label,
     # and register has no egress rule to itself.
     [ "$(register_probe_exit "$out")" = "28" ]
 }
@@ -1532,13 +1847,13 @@ The suite gains `load "helpers/register-probe"` and `teardown() { register_probe
 
 #### `tests/bats/health-probes.bats`
 
-Test 1.1, `ASSURANCE-D1`, checks that every probed pod in a mesh-enrolled namespace has a rule admitting `169.254.7.127/32`. With no enrolled namespace it would skip. It is retired together with the rule it checks, `ASSURANCE-P1a` in `argocd.yaml`, subject to check V-4. The helper `uncovered_probes` goes with it. Kept unchanged: 1.2, 2.1 to 2.4, 3.1 to 3.3, 4.1 to 4.3. 1.2 is the test that fails if probes stop arriving. The header comment states that kubelet probes now arrive from the node, which Cilium admits to local pods by default.
+Test 1.1, `ASSURANCE-D1`, checks that every probed pod in a mesh-enrolled namespace has a rule admitting `169.254.7.127/32`. With no enrolled namespace it would skip. It is retired together with the rule it checks, `ASSURANCE-P1a` in `argocd.yaml`, subject to check V-4. The helper `uncovered_probes` goes with it. Kept unchanged: 1.2, 2.1 to 2.4, 3.1 to 3.3, 4.1 to 4.3, except that 2.1, 3.2 and 4.1 read OPA's pods and Service with `kubectl -n opa-system` (EGC-D-10), and 1.2's list of project namespaces gains `opa-system`. 1.2 is the test that fails if probes stop arriving. The header comment states that kubelet probes now arrive from the node, which Cilium admits to local pods by default.
 
 If V-4 fails, the `fromEntities: [host]` rule that §3.3 then adds carries the marker `ASSURANCE-P1a`, and test 1.1 is rewritten to check that rule over the same population of pods.
 
 #### `tests/bats/pod-security.bats`
 
-Kept unchanged: every test. Groups 2 and 4 already select every pod in `register`, so they cover the proxy pod. One group is added, checking V-5:
+Kept unchanged: every test, except that 3.1 reads OPA's pod with `kubectl -n opa-system` (EGC-D-10). Groups 2 and 4 already select every pod in `register`, so they cover the proxy pod. One group is added, checking V-5:
 
 ```bash
 # ══════════════════════════════════════════════════════════════════════════════
@@ -1553,9 +1868,9 @@ Kept unchanged: every test. Groups 2 and 4 already select every pod in `register
     [ "$count" -gt 0 ]
 }
 
-@test "6.2 no pod creation in register or envoy-gateway-system was refused by Pod Security" {
+@test "6.2 no pod creation in register, opa-system or envoy-gateway-system was refused by Pod Security" {
     local ns events
-    for ns in register envoy-gateway-system; do
+    for ns in register opa-system envoy-gateway-system; do
         events=$(kubectl -n "$ns" get events --field-selector reason=FailedCreate \
             -o jsonpath='{range .items[*]}{.message}{"\n"}{end}' 2>/dev/null | grep -c 'violates PodSecurity' || true)
         [ "$events" = "0" ] || { echo "PodSecurity refusals in $ns" >&2; false; }
@@ -1577,6 +1892,114 @@ Kept unchanged: every test. Groups 2 and 4 already select every pod in `register
 ```
 
 With Kyverno removed, 6.3 passes only because the `EnvoyProxy` of §3.2 sets the profile, and 6.2 fails if a pod is created without one.
+
+#### `tests/bats/edge-routing.bats` (new)
+
+The suite checks EGC-D-9 over the ingress. Its first test is the one ADR-INFRA-007 §2 names: it compares the API paths in the frontend image's nginx configuration with the paths the edge sends to register. The image writes that configuration to `/tmp/nginx.conf` at start (`docker-entrypoint-frontend.sh` in register's `containers/prod/Dockerfile.frontend-prod`), and its base image `nginx:1.27.5-alpine-slim` has `cat`. A prefix `location` names an API path. The `location /` fallback, the regular-expression location for static assets and `location = /config.json`, which nginx serves itself, do not.
+
+```bash
+#!/usr/bin/env bats
+# ──────────────────────────────────────────────────────────────────────────────
+# Regression tests: which backend the edge proxy sends a request to
+#
+# The edge sends API calls to the register server and everything else to the
+# frontend (ADR-INFRA-007 §2). The list of API paths also exists in the
+# frontend image's nginx configuration, which Docker Compose uses; group 1
+# fails when the two lists differ.
+#
+# Prerequisites: kubectl configured against a live cluster; the edge reachable
+# at INGRESS.
+#
+# Run:   bats tests/bats/edge-routing.bats
+# ──────────────────────────────────────────────────────────────────────────────
+
+setup() {
+    INGRESS="${INGRESS:-https://localhost:8443}"
+    # 22 characters of [A-Za-z0-9_-]: the shape of a workspace key, so register
+    # decodes it and answers that no workspace holds it.
+    PROBE_KEY="AAAAAAAAAAAAAAAAAAAAAA"
+}
+
+require_ingress() {
+    curl -sk --connect-timeout 5 -o /dev/null "${INGRESS}/health" 2>/dev/null \
+        || skip "edge not reachable at ${INGRESS}"
+}
+
+# nginx_api_paths — the paths the frontend image's nginx proxies to register.
+nginx_api_paths() {
+    kubectl -n register exec deploy/frontend -- cat /tmp/nginx.conf 2>/dev/null \
+        | sed -n 's/^[[:space:]]*location[[:space:]][[:space:]]*\(\/[^[:space:]{]*\).*/\1/p' \
+        | grep -v -x '/' | sort -u
+}
+
+# edge_register_paths — the path values of every route rule whose backend is register.
+edge_register_paths() {
+    kubectl -n register get httproute -o json 2>/dev/null | jq -r '
+        .items[].spec.rules[]
+        | select(any(.backendRefs[]?; .name == "register"))
+        | .matches[].path.value' | sort -u
+}
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  GROUP 1: the edge and the frontend image agree on the API paths
+# ══════════════════════════════════════════════════════════════════════════════
+
+@test "1.1 every API path in the frontend's nginx configuration is routed to register (check V-20)" {
+    local nginx edge missing
+    nginx=$(nginx_api_paths)
+    [ -n "$nginx" ] || skip "could not read /tmp/nginx.conf from the frontend pod"
+    edge=$(edge_register_paths)
+    missing=$(comm -23 <(echo "$nginx") <(echo "$edge"))
+    # A path listed here reaches nginx in the cluster, and nginx cannot reach register.
+    [ -z "$missing" ] || { echo "routed to the frontend, proxied by nginx: $missing" >&2; false; }
+}
+
+@test "1.2 every path the edge routes to register is an API path in the frontend's nginx configuration" {
+    local nginx edge extra
+    nginx=$(nginx_api_paths)
+    [ -n "$nginx" ] || skip "could not read /tmp/nginx.conf from the frontend pod"
+    edge=$(edge_register_paths)
+    extra=$(comm -13 <(echo "$nginx") <(echo "$edge"))
+    # A path listed here behaves differently in Docker Compose, where nginx serves it.
+    [ -z "$extra" ] || { echo "routed to register, served by nginx in Compose: $extra" >&2; false; }
+}
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  GROUP 2: the Accept rule on capability URLs
+# ══════════════════════════════════════════════════════════════════════════════
+
+@test "2.1 a browser opening /w/… gets the SPA shell" {
+    require_ingress
+    local body
+    body=$(curl -sk --max-time 10 -H 'Accept: text/html,application/xhtml+xml,*/*;q=0.8' \
+        "${INGRESS}/w/${PROBE_KEY}" 2>/dev/null || echo "")
+    echo "$body" | grep -qi '<html'
+}
+
+@test "2.2 a call to /w/… without text/html reaches register, not nginx" {
+    require_ingress
+    local type
+    type=$(curl -sk --max-time 10 -o /dev/null -w '%{content_type}' \
+        -H 'Accept: application/json' -H 'X-Branch: main' \
+        "${INGRESS}/w/${PROBE_KEY}/risk-trees" 2>/dev/null || echo "")
+    # Register answers an unknown key with a JSON error body. nginx would
+    # answer with HTML, or with a 502 once Cilium drops its connection.
+    [[ "$type" == application/json* ]]
+}
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  GROUP 3: the frontend cannot reach register
+# ══════════════════════════════════════════════════════════════════════════════
+
+@test "3.1 the frontend pod's connection to register is dropped" {
+    run kubectl -n register exec deploy/frontend -- \
+        wget -q -T 5 -O /dev/null http://register.register.svc.cluster.local:8090/health
+    # busybox wget exits non-zero on a timeout; register would answer /health.
+    [ "$status" -ne 0 ]
+}
+```
+
+`edge-routing.bats` joins the suites `tests/run-regression.sh` runs in strict mode.
 
 #### `tests/bats/spicedb.bats`
 
@@ -1645,7 +2068,7 @@ Comments in the charts, each rewritten to state what holds without the mesh:
 
 | File | Passage | Becomes |
 |---|---|---|
-| `infra/helm/frontend/templates/deployment.yaml` | "The Istio Gateway terminates TLS and forwards all traffic here" | "The Envoy Gateway proxy terminates TLS and forwards all traffic here" |
+| `infra/helm/frontend/templates/deployment.yaml` | "The Istio Gateway terminates TLS and forwards all traffic here" | "The Envoy Gateway proxy terminates TLS and forwards file requests and browser navigation here. API calls go from the proxy to register." |
 | `infra/helm/frontend/templates/service.yaml` | "the Istio Gateway (and kubectl port-forward…)" | "the Envoy Gateway proxy (and kubectl port-forward…)" |
 | `infra/helm/keycloak/templates/deployment.yaml` | start-dev comment: "TLS is terminated at the Istio Gateway" | "TLS is terminated at the Envoy Gateway proxy" |
 | same | `sslmode=disable` comment: "ztunnel already provides mTLS…" | "sslmode=disable: the connection is not encrypted on a single node. Cilium WireGuard encrypts it between nodes (ADR-INFRA-018)." |
@@ -1654,14 +2077,16 @@ Comments in the charts, each rewritten to state what holds without the mesh:
 | same | "See the ISSUER-SYNC annotation in request-authentication.yaml." and the two later "waypoint" words | "See the issuer-sync annotation on those SecurityPolicies." and "proxy" |
 | `infra/helm/opa/Chart.yaml` | "at the Istio waypoint" | "at the Envoy Gateway proxy" |
 | `infra/helm/opa/templates/deployment.yaml` | "The waypoint calls OPA over gRPC" | "The Envoy Gateway proxy calls OPA over gRPC" |
-| `infra/helm/opa/templates/service.yaml` | "the waypoint reaches OPA…; only the waypoint … calls this" | "the edge proxy reaches OPA…; only the edge proxy … calls this" |
+| same | "Pod Security — restricted profile (same as rest of register namespace)" | "Pod Security — restricted profile, which the opa-system namespace enforces" |
+| `infra/helm/opa/templates/service.yaml` | "the waypoint reaches OPA…; only the waypoint (in the same namespace) calls this" | "the edge proxy reaches OPA…; only the edge proxy pods in register call this, across namespaces" |
 | `infra/helm/opa/values.yaml` | "the waypoint calls this" | "the edge proxy calls this" |
 | `infra/helm/register/values.yaml` | `healthPort` comment on STRICT mTLS and ztunnel | "Dedicated kubelet health-probe port (REGISTER_HEALTH_PORT). The kubelet reaches it from the node." |
 | same | "Ingress via Istio Gateway" | "Unused: the Envoy Gateway in infra/k8s/gateway/ is the ingress" |
 | same | `IRMIN_HEALTHCHECK_BUDGET` comment on ztunnel programming | the same budget and value, with the reason restated: ArgoCD's sync waves wait for NetworkPolicy objects to be synced, not for Cilium to have programmed them |
 | same | `SPICEDB_URL` comment: "the ambient mesh (HBONE mTLS) provides encryption; MeshServiceUrl accepts http" | "Plain HTTP in-cluster: Cilium WireGuard encrypts it between nodes, not on one node." |
+| same | the block that begins "DB_* variables are NOT included here" | replaced by the PostgreSQL entries of §3.12 |
 | `infra/helm/spicedb/templates/deployment.yaml` | probe comment from "the mesh. The HTTP probe passes under STRICT…" to "ADR-INFRA-004 §4)." | "The kubelet probes it from the node." The sentence about the retired gRPC probe stays. |
-| `infra/k8s/network-policy/infra.yaml` | comment on `allow-ingress-keycloak-from-register`: "(via the waypoint)" and "(irmin, frontend, OPA, waypoint)" | "(irmin, frontend, OPA, the edge proxy)" |
+| `infra/k8s/network-policy/infra.yaml` | the comments on the PostgreSQL, Keycloak and SpiceDB rules from register: "(via the waypoint)" and, three times, "(irmin, frontend, OPA, waypoint)" | "(irmin, frontend, the edge proxy)". OPA is in `opa-system` |
 | `infra/k8s/network-policy/register.yaml` | the file's comments on the tunnel, the waypoint and ztunnel | rewritten with each rule they describe. The kept rules' comments state the port they enforce. |
 
 `README.md`, `docs/WORKING-INSTRUCTIONS.md` and `docs/tutorial-paths/overlay-ghcr.md` are rewritten in phase 6 with the rest of the documentation set.
@@ -1699,28 +2124,213 @@ The edge can keep one key on one instance with a `BackendTrafficPolicy` of type 
 
 EGC-D-8 rules that the cluster stores the workspace record in PostgreSQL. A workspace record holds the digest of the workspace key, the expiry times and the identifiers of the workspace's trees. Today the cluster keeps the trees in Irmin and the record in the register pod's memory, so a restart of that pod loses every record and leaves the trees in Irmin with nothing pointing at them.
 
-The exact manifests are not yet written in this plan. This section lists what they must contain, each item checked against the two repositories on 2026-11-17.
+Each item below was checked against the two repositories on 2026-11-17. The variable names are those of `modules/server/src/main/resources/application.conf` in the register repository. The database name `register` and the user `register_app` are those of register's `docker-compose.yml`, so Compose and the cluster name the same role.
 
-**Register's environment, in `infra/helm/register/values.yaml`.** The variable names are those of `modules/server/src/main/resources/application.conf` in the register repository.
+**Register's environment.** In `infra/helm/register/values.yaml` the block that begins `# DB_* variables are NOT included here.` is replaced by these entries in `env`:
 
-| Variable | Value | Origin of the value |
-|---|---|---|
-| `REGISTER_WORKSPACE_STORE_BACKEND` | `postgres` | the switch; its default is `in-memory` |
-| `REGISTER_DB_HOST` | `postgresql.infra.svc.cluster.local` | the Service of the PostgreSQL release in `infra` |
-| `REGISTER_DB_NAME` | `register` | chosen here |
-| `REGISTER_DB_USER` | chosen with the database role below | chosen here |
-| `REGISTER_DB_PASSWORD` | from a Secret in the `register` namespace | ADR-INFRA-006 |
-| `REGISTER_FLYWAY_URL` | `jdbc:postgresql://postgresql.infra.svc.cluster.local:5432/register` | register runs its schema migrations at start through this address; 5432 is PostgreSQL's port |
+```yaml
+  # Workspace records — key digest, expiry, tree list — in PostgreSQL. The
+  # in-memory default loses every record when the pod restarts, while the
+  # trees stay in Irmin. Plain connection: Cilium WireGuard encrypts it
+  # between nodes, not on one node.
+  - name: REGISTER_WORKSPACE_STORE_BACKEND
+    value: "postgres"
+  - name: REGISTER_DB_HOST
+    value: "postgresql.infra.svc.cluster.local"
+  - name: REGISTER_DB_NAME
+    value: "register"
+  - name: REGISTER_DB_USER
+    value: "register_app"
+  # The role's own password, never the superuser's (ADR-INFRA-006).
+  - name: REGISTER_DB_PASSWORD
+    valueFrom:
+      secretKeyRef:
+        name: register-db-credentials
+        key: password
+  # Register runs its schema migrations at start, as the database's owner.
+  - name: REGISTER_FLYWAY_URL
+    value: "jdbc:postgresql://postgresql.infra.svc.cluster.local:5432/register"
+```
 
-`REGISTER_DB_PORT` keeps its default of 5432. `REGISTER_FLYWAY_MIGRATIONS_LOCATION` is set in the register image. The comment block in that values file that begins "DB_* variables are NOT included here" is replaced.
+`REGISTER_DB_PORT` keeps its default of 5432, which is PostgreSQL's port. `REGISTER_FLYWAY_MIGRATIONS_LOCATION` is set in the register image (`Dockerfile.register-prod`). The chart's Deployment writes `.Values.env` with `toYaml`, so a `valueFrom` entry needs no template change.
 
-**A database and a login role.** The PostgreSQL release creates only Keycloak's database (`auth.username` and `auth.database` in `infra/argocd/apps/postgresql.yaml`). SpiceDB's chart creates its own database with a Job that connects as the superuser. Register's database and role are created the same way. The role owns the database, because the migrations create tables.
+**The database and its role.** The PostgreSQL release creates only Keycloak's database (`auth.username` and `auth.database` in `infra/argocd/apps/postgresql.yaml`). Register's is created by a Job in the `infra` namespace, in the form of SpiceDB's `db-init-job.yaml`. The Job runs in `infra` because it connects as the superuser, whose Secret `postgres-credentials` must not be copied into `register` (ADR-INFRA-006). The register chart deploys into `register`, so the Job is a chart of its own, `infra/helm/register-db/` (new), applied by the Application of §3.7. It sets the role's password on every run, so rotating the password is a change to the two Secrets followed by a sync.
 
-**Two secrets.** One in `register` holds the role's password for the register pod. One in `infra` holds the same password for the Job. Both are SOPS-encrypted files under `infra/secrets/`.
+```yaml
+# infra/helm/register-db/Chart.yaml  (new)
+apiVersion: v2
+name: register-db
+description: Creates register's PostgreSQL database and its login role. Managed by ArgoCD — do not apply manually.
+type: application
+version: 0.1.0
+```
 
-**Network rules.** Both already exist: `allow-ingress-postgres-from-register` in `infra/k8s/network-policy/infra.yaml`, and the matching egress rule on port 5432 in `infra/k8s/network-policy/register.yaml`. This plan keeps them.
+```yaml
+# infra/helm/register-db/values.yaml  (new)
+# The same psql image as SpiceDB's db-init Job, already pinned and approved
+# (infra/helm/spicedb/values.yaml, ADR-INFRA-012).
+image:
+  repository: bitnami/postgresql
+  digest: "sha256:e93732718bf7fafa61a04abaa437fc601c80a791857105fd6fca18407b5725c9"
 
-**Expiry.** Register's defaults are a lifetime of 72 hours and an idle timeout of 1 hour. Its Compose persistence file raises both to 120 hours. Whether the cluster overrides them is not ruled.
+postgresHost: postgresql.infra.svc.cluster.local
+superuserSecretName: postgres-credentials
+superuserPasswordKey: postgres-password
+roleSecretName: register-db-credentials
+database: register
+role: register_app
+```
+
+```yaml
+# infra/helm/register-db/templates/db-init-job.yaml  (new)
+# Creates register's database and login role before register starts, and sets
+# the role's password on every run. Connects as the PostgreSQL superuser, so it
+# runs in infra, where that Secret is. The SQL is idempotent.
+#
+# Prerequisites, both applied by hand before ArgoCD syncs this chart:
+#   sops --decrypt infra/secrets/postgres.enc.yaml | kubectl apply -f -
+#   sops --decrypt infra/secrets/register-db-init.enc.yaml | kubectl apply -f -
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: register-db-init
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: register-db
+    app.kubernetes.io/component: db-init
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-delete-policy: hook-succeeded
+spec:
+  backoffLimit: 3
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: register-db
+        app.kubernetes.io/component: db-init
+    spec:
+      # psql only; the Job never calls the Kubernetes API.
+      automountServiceAccountToken: false
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: db-init
+          image: "{{ .Values.image.repository }}@{{ .Values.image.digest }}"
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false   # psql writes to /tmp
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.superuserSecretName }}
+                  key: {{ .Values.superuserPasswordKey }}
+            - name: ROLE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.roleSecretName }}
+                  key: password
+          command:
+            - sh
+            - -euc
+            - |
+              # \gexec runs only when psql reads the script from stdin, not from -c.
+              printf '%s\n' \
+                "SELECT format('CREATE ROLE %I WITH LOGIN', '{{ .Values.role }}')" \
+                "WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{{ .Values.role }}')" \
+                '\gexec' \
+                | psql -h {{ .Values.postgresHost }} -U postgres
+              printf '%s\n' "ALTER ROLE {{ .Values.role }} WITH PASSWORD :'ROLE_PASS';" \
+                | psql -h {{ .Values.postgresHost }} -U postgres -v ROLE_PASS="$ROLE_PASSWORD"
+              printf '%s\n' \
+                "SELECT format('CREATE DATABASE %I OWNER %I', '{{ .Values.database }}', '{{ .Values.role }}')" \
+                "WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '{{ .Values.database }}')" \
+                '\gexec' \
+                | psql -h {{ .Values.postgresHost }} -U postgres
+              psql -h {{ .Values.postgresHost }} -U postgres \
+                -c "ALTER DATABASE {{ .Values.database }} OWNER TO {{ .Values.role }};"
+```
+
+The Job's pod carries no label the `infra` NetworkPolicies select, so it needs an egress rule to PostgreSQL and the PostgreSQL pod an ingress rule from it. SpiceDB's db-init Job carries `app.kubernetes.io/name: spicedb`, so `allow-egress-spicedb-to-postgres` already covers it. Two rules are added to `infra/k8s/network-policy/infra.yaml`:
+
+```yaml
+# Allow register's db-init Job to create register's database and role.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-egress-register-db-to-postgres
+  namespace: infra
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: register-db
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: postgresql
+      ports:
+        - protocol: TCP
+          port: 5432
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-postgres-from-register-db
+  namespace: infra
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: postgresql
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: register-db
+      ports:
+        - protocol: TCP
+          port: 5432
+```
+
+**Two secrets.** Both hold the same password, one per namespace (ADR-INFRA-006). They are written as below, encrypted with `sops --encrypt` and committed only in encrypted form. The password is generated once, for example with `openssl rand -base64 32`.
+
+```yaml
+# infra/secrets/register-db.enc.yaml  (new; the plaintext before encryption)
+apiVersion: v1
+kind: Secret
+metadata:
+  name: register-db-credentials
+  namespace: register
+type: Opaque
+stringData:
+  password: <generated>
+```
+
+```yaml
+# infra/secrets/register-db-init.enc.yaml  (new; the plaintext before encryption)
+apiVersion: v1
+kind: Secret
+metadata:
+  name: register-db-credentials
+  namespace: infra
+type: Opaque
+stringData:
+  password: <the same value>
+```
+
+**Network rules for register.** Both already exist: `allow-ingress-postgres-from-register` in `infra/k8s/network-policy/infra.yaml`, and `allow-egress-postgres` on port 5432 in `infra/k8s/network-policy/register.yaml`. This plan keeps them.
+
+**Expiry.** The cluster keeps register's defaults, a lifetime of 72 hours and an idle timeout of 1 hour, because nothing in this plan calls for others. Register's Compose persistence file raises both to 120 hours for development. Setting `REGISTER_WORKSPACE_TTL` and `REGISTER_WORKSPACE_IDLE_TIMEOUT` in the values file changes that, and the call is reversible.
 
 ## 4. Phases
 
@@ -1730,10 +2340,10 @@ Each phase ends with a fresh local bring-up from Terraform and a green run of th
 |---|---|---|
 | 0a | Write ADR-INFRA-018 (§5). Amend the records §5 lists. Update `.claude/skills/infra-adr-constraints/SKILL.md` for each of them, and the four other infra skills that name mesh resources. Archive ADR-INFRA-008 and amend ADR-INFRA-003, 012, 014 and 016 per EGC-D-7. Write `docs/plans/EGC-TEST-DISPOSITION.md` (new): one row for each rule in the four conftest policies this plan deletes and for each test in the BATS suites it deletes or rewrites, marked kept, moved to a named new test, or retired with its reason. Present that document and the AppProject whitelist change of phase 2 for approval. They are decision triggers 8 and 1 of the working protocol. Record the amendment of register's ADR-012 as a task in `register/docs/dev/TODO.md`. | records merged; the disposition and the whitelist change approved |
 | 0b | Inventory the current cluster and remove it. Record `k3d cluster list`, `helm list -A`, `kubectl get ns`, `kubectl get crd \| grep -E 'istio\|gateway'`, `kubectl -n argocd get applications` and `terraform -chdir=infra/terraform/envs/local state list` in `docs/plans/EGC-PHASE-0B-INVENTORY.md` (new). Then `terraform -chdir=infra/terraform/envs/local destroy`, `k3d cluster delete` and `k3d registry delete` for what Terraform did not own, and `docker volume ls` for leftover volumes. | `k3d cluster list` is empty, `docker ps` shows no k3d container, the Terraform state is empty |
-| 1 | Platform: the Terraform module per §3.5 and §3.3, k3s without kube-proxy in both environments, `mise.toml` without istioctl, the namespaces chart without `meshEnroll`. `mtls-enforcement.bats` is replaced by `encryption.bats`, which asserts WireGuard here and is extended by PLAN-TLS. This is the first apply of `infra/terraform/envs/local`: the directory holds no state, and the current cluster was built by hand. | `mise run tf:apply local` succeeds; `cilium status` reports `KubeProxyReplacement: True` and `Encryption: Wireguard`; V-6 and V-8 pass; `encryption.bats` green |
-| 2 | Edge: the manifests of §3.2 under `infra/k8s/gateway/`; `infra/k8s/istio/` and `infra/k8s/opa/ext-authz-filter.yaml` deleted. The AppProject whitelists as approved in phase 0a: the Istio kinds and the `istio-system` destination leave, `SecurityPolicy`, `ClientTrafficPolicy` and `EnvoyProxy` join the namespace list, and `GatewayClass` joins the cluster list. The edge path's network rules of §3.3, without which no request reaches the application over the ingress: `allow-ingress-gateway-from-world`, `allow-egress-gateway` in `envoy-gateway.yaml`, `allow-ingress-frontend-from-gateway`, `allow-ingress-opa-from-gateway`, `allow-ingress-register-from-frontend` and `allow-ingress-keycloak-from-gateway`. The ArgoCD objects of §3.7. Kyverno removed per EGC-D-7: its Application, its AppProject, its namespace entry, the ClusterPolicy, `kyvernopolicy.rego` and its line in `run-regression.sh`. The conftest policies of §3.8 replace `envoyfilter.rego`, `peerauthentication.rego`, `requestauthentication.rego` and `authorizationpolicy.rego`, `ciliumnetworkpolicy.rego` recognises the new front door, and `run-regression.sh` runs them. `header-security.bats`, `opa-authz.bats`, `admin-path-deny.bats`, `pod-security.bats` and the helper change per §3.9. | V-1, V-2, V-3, V-5, V-9, V-10 to V-15 and V-17 pass; EGC-D-5 is ruled; those four suites and `mise run test:static` green |
+| 1 | Platform: the Terraform module per §3.5 and §3.3, with `opa-system` in Envoy Gateway's watch list, k3s without kube-proxy in both environments, `mise.toml` without istioctl, the namespaces chart without `meshEnroll` and with the `opa-system` entry. `mtls-enforcement.bats` is replaced by `encryption.bats`, which asserts WireGuard here and is extended by PLAN-TLS. This is the first apply of `infra/terraform/envs/local`: the directory holds no state, and the current cluster was built by hand. | `mise run tf:apply local` succeeds; `cilium status` reports `KubeProxyReplacement: True` and `Encryption: Wireguard`; V-6 and V-8 pass; `encryption.bats` green |
+| 2 | Edge: the manifests of §3.2 under `infra/k8s/gateway/`, with the backends of EGC-D-9, the access-log format and the `ReferenceGrant`; `infra/k8s/istio/` and `infra/k8s/opa/ext-authz-filter.yaml` deleted. OPA moves to `opa-system` (EGC-D-10): its Application's destination and `infra/k8s/network-policy/opa-system.yaml`. The AppProject whitelists as approved in phase 0a: the Istio kinds and the `istio-system` destination leave, `SecurityPolicy`, `ClientTrafficPolicy`, `EnvoyProxy` and `ReferenceGrant` join the namespace list, `opa-system` joins the destinations, and `GatewayClass` joins the cluster list. The edge path's network rules of §3.3, without which no request reaches the application over the ingress: `allow-ingress-gateway-from-world`, `allow-egress-gateway` in `envoy-gateway.yaml`, `allow-ingress-frontend-from-gateway`, `allow-ingress-register-from-gateway` and `allow-ingress-keycloak-from-gateway`. The ArgoCD objects of §3.7. `edge-routing.bats` per §3.9. Kyverno removed per EGC-D-7: its Application, its AppProject, its namespace entry, the ClusterPolicy, `kyvernopolicy.rego` and its line in `run-regression.sh`. The conftest policies of §3.8 replace `envoyfilter.rego`, `peerauthentication.rego`, `requestauthentication.rego` and `authorizationpolicy.rego`, `ciliumnetworkpolicy.rego` recognises the new front door, and `run-regression.sh` runs them. `header-security.bats`, `opa-authz.bats`, `admin-path-deny.bats`, `pod-security.bats` and the helper change per §3.9. | V-1, V-2, V-3, V-5, V-9, V-10 to V-15 and V-17 to V-20 pass; EGC-D-5 is ruled; those five suites and `mise run test:static` green |
 | 3 | East-west: the removals of §3.3 in `register.yaml`, `infra.yaml` and `argocd.yaml`, and `allow-ingress-intra-namespace`. `network-isolation.bats` and `health-probes.bats` change per §3.9. `ciliumnetworkpolicy.rego` loses its rules on the probe address. The files of §3.10. | V-4, V-7 and V-16 pass; those two suites and `mise run test:static` green |
-| 4 | OPA and SpiceDB: `allow.rego` changed only if EGC-D-5 requires it; EGC-D-4 implemented. | `tests/opa/allow_test.rego` green; `spicedb*.bats` green |
+| 4 | OPA, SpiceDB and PostgreSQL: `allow.rego` changed only if EGC-D-5 requires it; EGC-D-4 implemented; workspace records in PostgreSQL per §3.12 (EGC-D-8), with the two Secrets applied by hand before the sync. | `tests/opa/allow_test.rego` green; `spicedb*.bats` green; V-21 passes |
 | 5 | The whole suite in strict mode. `tests/run-regression.sh` without its Istio steps. Every row of `EGC-TEST-DISPOSITION.md` is checked against the suites as they now stand. | `mise run test` green in strict mode |
 | 6 | Documentation: the tutorial set rewritten to the `doc-writing-style` rules; the glossary rows of `GITOPS-OPERATIONS.md` replaced; `SECURITY-FLOW.md`, `THREAT-CATALOG.md`, `TESTING.md` and `START-HERE.md` rewritten; the Istio-era documents moved to `docs/archive/`. | a reader following `START-HERE.md` reaches the end state of §1 on k3d with no reference to Istio |
 
@@ -1741,41 +2351,47 @@ Each phase ends with a fresh local bring-up from Terraform and a green run of th
 
 | Record | Effect |
 |---|---|
-| ADR-INFRA-018 (new, this plan) | Edge enforcement by Envoy Gateway. East-west control by Cilium on application ports. WireGuard between nodes. The request path of §3.1. |
+| ADR-INFRA-018 (new, this plan) | Edge enforcement by Envoy Gateway. East-west control by Cilium on application ports. WireGuard between nodes. The request path of §3.1. Amended 2026-11-17: §1 states the backends of EGC-D-9, OPA in `opa-system` and the access log without the path; §3 the watch list `[register, opa-system]`; §4 register's port admitted from the proxy pods only. |
 | ADR-INFRA-004 | §1 three-layer table, §2 tunnel-port rule, §3 waypoint, §4 PeerAuthentication and the probe address: superseded by ADR-INFRA-018, each marked where it sits. §5 DNS egress stands. The appendix is archived. |
-| ADR-INFRA-007 | §2 names Envoy Gateway in place of the Istio Gateway. §3's AuthorizationPolicy exception becomes the `register-public` route. §1 and §4 stand. |
+| ADR-INFRA-007 | Amended 2026-11-17 for EGC-D-9: §1 makes nginx the file server and admits register's port from the edge proxy pods only; §2 has the edge choose the backend, with the `Accept` rule on `/w/` and the duplicated path list checked by `edge-routing.bats`; §3's exception is the `register-public` route with both backends. §4 stands. |
+| ADR-INFRA-002 | Amended 2026-11-17 for EGC-D-10: §4 moves OPA to `opa-system` with the `ReferenceGrant` and states the reason. Its appendix, which argued for deferring the move, moves to `docs/archive/`. §1 to §3 stand. |
 | ADR-INFRA-009 | §1's chain moves from the waypoint to Envoy Gateway's `SecurityPolicy`. §2 and §3 stand. |
 | ADR-INFRA-013 | §1 "k3s kube-proxy is kept" and the rejected alternative of kube-proxy replacement are superseded by EGC-D-2. §3's rule selects the proxy pods of EGC-D-1, and its port becomes the proxy's container port 10443, which serves the listener on 443 (§3.3, check V-17). §2 stands. |
-| ADR-INFRA-015 | Per EGC-D-4: §1 stands, §2 and §3 are retired, and a new section records the accepted residual. |
-| ADR-INFRA-002 appendix | The OPA call comes from Envoy Gateway. The fail-closed and replica rules stand. |
+| ADR-INFRA-015 | Per EGC-D-4: §1 stands, §2 and §3 are retired, and a new section records the accepted residual. That section, §6, also records the SpiceDB proxy of PLAN-TLS §4.6, ruled on 2026-11-16, and the narrower residual it leaves. |
 | ADR-INFRA-012 | The rule stands. §4 states how a new adoption's period is counted, ruled 2026-11-15, and the pin of §3.5 meets it. The §7 registry gains a row for `envoyproxy/gateway-helm` with the approval record of §3.5 and loses the Istio row and the `kyverno/kyverno` row (EGC-D-7). Its toolchain row loses `istioctl`. Its implementation table loses the `kyverno.yaml` row. |
 | ADR-INFRA-016 | The rule stands. The scope sentence of §1 and the platform-chart table of §2 name Envoy Gateway in place of Istio. The `kyverno/kyverno` exception row of §2 and the `kyverno.yaml` implementation row leave (EGC-D-7). |
 | ADR-INFRA-017 | The rule stands. The tool list in its context loses `istioctl`. |
 | ADR-INFRA-001, 002, 005, 010 | The rules stand. Each has passages that name an Istio resource, the tunnel, or the `mesh-policy` Application, and those passages are reworded: the file path in 001's implementation table, the example policy in 002, the example manifests in 005, the port note in 010. |
 | ADR-INFRA-008 | Retired by EGC-D-7: its obsolescence criterion is met, so the record moves to `docs/archive/ADR-INFRA-008.md`. |
-| ADR-INFRA-003 | The rule stands. Per EGC-D-7, the admission-control concern and the `kyverno` row leave the project table, `kyverno` leaves the `platform` row's destinations and `ClusterPolicy` its kinds, and the `kyverno.yaml` row leaves the implementation table. |
+| ADR-INFRA-003 | The rule stands. Per EGC-D-7, the admission-control concern and the `kyverno` row leave the project table, `kyverno` leaves the `platform` row's destinations and `ClusterPolicy` its kinds, and the `kyverno.yaml` row leaves the implementation table. Per EGC-D-10 the `platform` row gains `opa-system`, and per EGC-D-8 the `infra` row gains `register-db`. |
 | ADR-INFRA-014 | The rule stands. Its paths and Application name are reworded for the edge, and `kyverno/...` leaves the list of shared files (EGC-D-7). |
-| ADR-INFRA-006 | Compliant. Its reference to ADR-INFRA-004 §1 is repointed to ADR-INFRA-018 §4. |
+| ADR-INFRA-006 | Compliant. Its reference to ADR-INFRA-004 §1 is repointed to ADR-INFRA-018 §4. For EGC-D-8 each namespace holds its own Secret for register's database role, and the superuser's stays in `infra`. |
 | ADR-INFRA-011 | Compliant, no change. |
 | register ADR-012, in the sibling repository `register` | §1 names Istio ambient and §7 names the waypoint. The amendment is register's work, recorded once by phase 0a. |
 
-Passages the plan contradicts, each resolved by the amendment above. ADR-INFRA-004 §3: "A waypoint proxy must be deployed in the register namespace in every environment". ADR-INFRA-013, alternatives: "Keep kube-proxy; do not enable kpr". ADR-INFRA-015 §2: "evaluated against the caller's mTLS-verified SPIFFE identity, never the bearer token". `docs/THREAT-CATALOG.md`: "All namespaces with `istio.io/dataplane-mode: ambient` MUST have the Istio ambient mesh active".
+Passages the plan contradicts, each resolved by the amendment above. ADR-INFRA-004 §3: "A waypoint proxy must be deployed in the register namespace in every environment". ADR-INFRA-013, alternatives: "Keep kube-proxy; do not enable kpr". ADR-INFRA-015 §2: "evaluated against the caller's mTLS-verified SPIFFE identity, never the bearer token". `docs/THREAT-CATALOG.md`: "All namespaces with `istio.io/dataplane-mode: ambient` MUST have the Istio ambient mesh active". ADR-INFRA-007 §1: "All Accept-header routing lives in nginx config, not in Gateway API resources", and §2: "Every route has the same backend, and no route matches a header" (EGC-D-9). ADR-INFRA-002 §4: "OPA should be moved to a dedicated `opa-system` namespace in a future iteration" (EGC-D-10).
+
+The `infra-adr-constraints` skill was updated on 2026-11-17 for these amendments: OPA's namespace in the boundary table, the invariants and the negative constraints, the backends and register's port, the access log, the SpiceDB proxy, the retirement of ADR-INFRA-008, and the interaction rows `002 × 018`, `015 × the application` and `007 × the application`.
 
 The `infra-adr-constraints` skill restates rules from ADR-INFRA-004, 007, 009, 013 and 015 that this plan retires. Its boundary table, its positive invariants, its negative constraints and its interaction rows `005 × 004` and `007 × 004 × 012` are rewritten in phase 0a.
 
 ## 6. Decisions
 
-**EGC-D-1 — ruled: the proxy pods run in the `register` namespace.** Gateway Namespace Mode with the watched-namespace list `[register]`. The ruling is conditional on check V-5. If the proxy pod violates the `restricted` Pod Security level, the fallback is applied in phase 2 without a new ruling: the deploy type returns to the default and the policy files move to `envoy-gateway-system`.
+**EGC-D-1 — ruled: the proxy pods run in the `register` namespace.** Gateway Namespace Mode with the watched-namespace list `[register]`, which EGC-D-10 extends with `opa-system`. The ruling is conditional on check V-5. If the proxy pod violates the `restricted` Pod Security level, the fallback is applied in phase 2 without a new ruling: the deploy type returns to the default and the policy files move to `envoy-gateway-system`.
 
 **EGC-D-2 — ruled: Cilium replaces kube-proxy in this plan.** kube-proxy replacement and eBPF masquerade are on, and k3s starts without kube-proxy in both environments. The reason: a datapath changed after the edge is verified could change the edge's behaviour.
 
 **EGC-D-3 — ruled: WireGuard between nodes, and TLS on each connection.** This plan installs WireGuard. PLAN-TLS installs the per-connection TLS. The reason for both layers: WireGuard exists only while Cilium is the network layer, and a later change of runtime would remove it with no error. TLS checked by the endpoints does not depend on the network layer, and an endpoint that stops offering it makes the connection fail. On 2026-11-14 the user widened the second layer from server certificates to mutual TLS wherever the software supports it. That scope is TLS-D-1 in PLAN-TLS.
 
-**EGC-D-4 — ruled: SpiceDB keys stay separate per caller, and the write gate is retired.** ADR-INFRA-015 §1 stands. Its gate on `WriteRelationships`, keyed on the caller's mesh identity, has no identity to key on once the mesh is gone. Cilium admits SpiceDB only from the register pod and the runner. The accepted residual: a compromised register server may write any relation type. "One SpiceDB per tenant" stays the recorded boundary for tenants. It needs a tenant concept in register's model, and no plan in either repository holds it today. The exit criterion L2.0 in register's `docs/dev/plans/IMPLEMENTATION-PLAN.md` is reworded there to stop claiming scoping by credential.
+**EGC-D-4 — ruled: SpiceDB keys stay separate per caller, and the write gate is retired.** ADR-INFRA-015 §1 stands. Its gate on `WriteRelationships`, keyed on the caller's mesh identity, has no identity to key on once the mesh is gone. Cilium admits SpiceDB only from the register pod and the runner. The accepted residual: a compromised register server may write any relation type. Within one tenant that adds little, because an owner grant already confers every permission. "One SpiceDB per tenant" stays the recorded boundary for tenants. It needs a tenant concept in register's model, and no plan in either repository holds it today. The proxy of PLAN-TLS §4.6, ruled on 2026-11-16, later limits register to its two SpiceDB calls.
 
 **EGC-D-7 — ruled 2026-11-16: the proxy pod's seccomp profile is set in the `EnvoyProxy`, and Kyverno is removed.** ADR-INFRA-008 installed Kyverno only to add `seccompProfile: RuntimeDefault` to pods a controller generates in `register`. Its obsolescence criterion is "when every controller-generated pod in `register` — the Envoy Gateway proxy — carries `seccompProfile: RuntimeDefault` without the mutation". Envoy Gateway v1.8.6 sets that profile on both proxy containers by default (§3.6), and the `EnvoyProxy` of §3.2 sets it on the pod. No other controller generates pods in `register`. A pod created there without the profile is refused by the `restricted` Pod Security level, and the Deployment's events name the field. Removing Kyverno removes an upstream chart with 22 CRDs, its webhooks and its cluster-wide roles.
 
-**EGC-D-8 — ruled 2026-11-17: the cluster stores workspace records in PostgreSQL.** Persistence in the cluster means both stores: Irmin for the trees and PostgreSQL for the workspace record. §3.12 lists what the change contains. Its manifests are written into this plan before the plan is approved.
+**EGC-D-8 — ruled 2026-11-17: the cluster stores workspace records in PostgreSQL.** Persistence in the cluster means both stores: Irmin for the trees and PostgreSQL for the workspace record. §3.12 writes the change out.
+
+**EGC-D-9 — ruled 2026-11-16: the edge routes API calls straight to the register server.** `/w/` with `text/html` in `Accept`, and every path that is not an API path, go to the frontend. `/w/` otherwise, `/workspaces`, `/distribution`, `/health` and `/docs` go to register on 8090. Cilium admits register's 8090 from the edge proxy pods only, and the frontend's rule to reach register is removed. The reason: register trusts the identity headers it receives, and only the edge proxy validates the token behind them. With the frontend relaying API calls, whoever controls the nginx pod could present any identity to register. The cost: the list of API paths exists in the frontend image and in the routes. `edge-routing.bats` 1.1 and 1.2 fail when they differ. The frontend image runs unchanged, and its proxy rules keep serving Docker Compose. ADR-INFRA-007 was amended for this ruling on 2026-11-17.
+
+**EGC-D-10 — ruled 2026-11-16: OPA runs in its own namespace, `opa-system`, reached through a `ReferenceGrant`.** The reason: the `app` AppProject and the `deployer` Role may write Deployments and ConfigMaps in `register`, which is what OPA and its policy are, and neither reaches `opa-system`. The wiring is the standard Gateway API one: the SecurityPolicies name the Service `opa` in `opa-system`, a `ReferenceGrant` there permits it, and `opa-system` joins the controller's watch list. A watched namespace gives the controller a Role that may write Services, ConfigMaps and Deployments there. That adds no power over the authorization decision, because the controller already writes the proxy's configuration, which decides whether OPA is called at all. The network path does not change: every pod is on one node, and Cilium admits OPA's 9191 from the proxy pods only, in either namespace. ADR-INFRA-002 §4 was amended for this ruling on 2026-11-17.
 
 **EGC-D-5 — open: the format of the roles header.**
 The claim `realm_access.roles` is an array. `allow.rego` parses the header `x-user-roles` as a JSON array. Whether Envoy Gateway writes an array claim as a JSON array string is unverified, and check V-2 settles it. If it does, there is nothing to decide. If it does not, the options are to change `allow.rego` to the form Envoy Gateway writes, or to map the roles to a single-valued claim in the Keycloak realm (`infra/helm/keycloak/realms/*.json`). The options are weighed when the emitted form is known.
@@ -1785,7 +2401,7 @@ The claim `realm_access.roles` is an array. `allow.rego` parses the header `x-us
 | Check | Command | Expected |
 |---|---|---|
 | V-1 forged header removed | `curl -sk https://localhost:8443/workspaces -H 'x-user-id: 00000000-0000-0000-0000-000000000001' -o /dev/null -w '%{http_code}'`, then the register access log | register logs no `x-user-id` (`header-security.bats`) |
-| V-2 shape of the roles claim | a token with roles `[analyst]`; `kubectl -n register logs deploy/opa` for `x-user-roles` | a JSON array string that `allow.rego` parses; otherwise EGC-D-5 |
+| V-2 shape of the roles claim | a token with roles `[analyst]`; `kubectl -n opa-system logs deploy/opa` for `x-user-roles` | a JSON array string that `allow.rego` parses; otherwise EGC-D-5 |
 | V-3 no token on a protected route | `curl -sk https://localhost:8443/api/anything -o /dev/null -w '%{http_code}'` | `401` |
 | V-4 kubelet probes under default-deny | `kubectl -n register get pods` after the healthcheck CiliumNetworkPolicies are deleted | all Ready; if not, a `fromEntities: [host]` rule is added and §3.3 updated |
 | V-5 proxy pod under `restricted` | `kubectl -n register get pods -l gateway.envoyproxy.io/owning-gateway-name=register-ingress`; `kubectl -n register get events --field-selector reason=FailedCreate` | pod Running, no PodSecurity event; otherwise the EGC-D-1 fallback |
@@ -1793,7 +2409,7 @@ The claim `realm_access.roles` is an array. `allow.rego` parses the header `x-us
 | V-7 port rule enforced inside the namespace | `bats tests/bats/network-isolation.bats -f '6\.'`: a pod with the register label calls the Irmin pod's IP on port 9999 | curl exit 28, a timeout. Exit 7, a refusal, means the packet reached the pod |
 | V-8 WireGuard | `cilium encrypt status` | `Encryption: Wireguard` (`encryption.bats`) |
 | V-9 trust store of the Envoy image | `kubectl -n register exec <proxy-pod> -- cat /etc/ssl/certs/ca-certificates.crt \| grep -c eMudhra` | `0`; otherwise the proxy image is overridden through an `EnvoyProxy` resource to the image the 1.9.3 notes name |
-| V-10 identity headers removed before any filter | `curl -sk https://localhost:8443/health -H 'x-user-roles: ["team_admin"]'`, then `kubectl -n register logs deploy/opa` for that request | the decision log's input carries no `x-user-roles` |
+| V-10 identity headers removed before any filter | `curl -sk https://localhost:8443/health -H 'x-user-roles: ["team_admin"]'`, then `kubectl -n opa-system logs deploy/opa` for that request | the decision log's input carries no `x-user-roles` |
 | V-11 OPA runs after the token filter | a token with roles `[analyst]` on a protected `GET`; the OPA decision log for that request | `200`, and the input carries `x-user-roles`. A `403` with no roles in the input means the filter order did not apply |
 | V-12 one policy per route | `kubectl -n register get securitypolicy -o yaml`, the `status` of each | every policy `Accepted`, none `Conflicted` |
 | V-13 identity on a public path | `bats tests/bats/header-security.bats -f '3\.[67]'`: `/workspaces` with a valid token, then with a tampered one; OPA's decision log for the first | the first's forwarded headers carry `x-user-id` equal to the token's `sub`; the second is `401`. The log entry also confirms the field path `input.attributes.request.http.headers` |
@@ -1801,20 +2417,24 @@ The claim `realm_access.roles` is an array. `allow.rego` parses the header `x-us
 | V-15 a body above 8192 bytes | a 16 KB `POST` with a valid token on a protected route | not `413`; if it is, it is presented before phase 2 closes |
 | V-16 the proxy under default-deny | `kubectl -n register get gateway register-ingress -o jsonpath='{.status.conditions[?(@.type=="Programmed")].status}'`; `kubectl -n envoy-gateway-system get svc` | `True`; the configuration port listed is the 18000 of `allow-egress-gateway` |
 | V-17 the proxy's HTTPS container port | `kubectl -n register get pods -l gateway.envoyproxy.io/owning-gateway-name=register-ingress -o jsonpath='{.items[0].spec.containers[?(@.name=="envoy")].ports[*].containerPort}'` | `10443` among the ports; otherwise the world rule of §3.3 and `ciliumnetworkpolicy.rego` name the port listed, and ADR-INFRA-018 records it |
+| V-18 the served version of `ReferenceGrant` | `kubectl get crd referencegrants.gateway.networking.k8s.io -o jsonpath='{.spec.versions[?(@.served==true)].name}'` | `v1beta1` among the versions; otherwise `referencegrant.yaml` takes the version listed |
+| V-19 no path in the edge's access log | `curl -sk https://localhost:8443/w/AAAAAAAAAAAAAAAAAAAAAA -o /dev/null`, then `kubectl -n register logs -l gateway.envoyproxy.io/owning-gateway-name=register-ingress -c envoy --since=1m \| grep -c AAAAAAAAAAAAAAAAAAAAAA` | `0`, and the last line carries `route_name` |
+| V-20 the API path lists agree | `bats tests/bats/edge-routing.bats -f '1\.'` | both pass; a path either test names is added to the routes or to the frontend image |
+| V-21 a workspace survives a register restart | create a workspace over the ingress and note its key; `kubectl -n register rollout restart deploy/register`; when it is Ready, `GET /w/<key>/risk-trees` with `X-Branch: main` | `200`, the tree created before the restart listed |
 | Suite | `mise run test` | exit code 0, strict mode |
 
 ## 8. File inventory
 
 The file inventory is `docs/plans/PLAN-EGC-ENVOY-GATEWAY-CLUSTER-INVENTORY.md`. Only the user writes it, through `.claude/bin/approve-inventory`.
 
-Three entries need a note the inventory cannot carry. `infra/argocd/apps/mesh-policy.yaml` is renamed to `edge-policy.yaml`. `infra/helm/opa/policies/allow.rego` changes only if EGC-D-5 requires it. `docs/adr/ADR-INFRA-004-appendix.md` and `docs/adr/ADR-INFRA-008.md` move to `docs/archive/`. `infra/argocd/apps/kyverno.yaml`, `infra/argocd/projects/kyverno.yaml`, `infra/k8s/kyverno/inject-seccomp-profile.yaml` and `tests/conftest/policy/kyvernopolicy.rego` are deleted. The six skills under `.claude/skills/` change in phase 0a and are not listed, because they are outside the gated region.
+Three entries need a note the inventory cannot carry. `infra/argocd/apps/mesh-policy.yaml` is renamed to `edge-policy.yaml`. `infra/helm/opa/policies/allow.rego` changes only if EGC-D-5 requires it. `docs/adr/ADR-INFRA-004-appendix.md` and `docs/adr/ADR-INFRA-008.md` move to `docs/archive/`. `infra/argocd/apps/kyverno.yaml`, `infra/argocd/projects/kyverno.yaml`, `infra/k8s/kyverno/inject-seccomp-profile.yaml` and `tests/conftest/policy/kyvernopolicy.rego` are deleted. `docs/adr/ADR-INFRA-002-appendix.md` moves to `docs/archive/`. The two files under `infra/secrets/` are written in plaintext, encrypted with `sops --encrypt` by the user and committed only in encrypted form. The six skills under `.claude/skills/` change in phase 0a and are not listed, because they are outside the gated region.
 
 
 Sibling repository `register`, named once: `docs/dev/decision-records/ADR-012.md` §1 and §7 are amended there, and `docs/dev/TODO.md` receives the task in phase 0a.
 
 ## 9. Terminology impact
 
-The glossary rows "Ambient mode", "ztunnel" and "Waypoint proxy" in `docs/GITOPS-OPERATIONS.md` are retired. "Envoy" is reworded to name Envoy Gateway as its control plane. Rows "Envoy Gateway" and "SecurityPolicy" are added. "Admission controller" ends "Kyverno is ours." and is stale under EGC-D-7. Its last sentence becomes "Pod Security admission is the one in use." Register's `docs/user/TERMINOLOGY.md` defines no infrastructure term and is unaffected.
+The glossary rows "Ambient mode", "ztunnel" and "Waypoint proxy" in `docs/GITOPS-OPERATIONS.md` are retired. "Envoy" is reworded to name Envoy Gateway as its control plane. Rows "Envoy Gateway" and "SecurityPolicy" are added. "Admission controller" was stale under EGC-D-7, and its last sentence became "Pod Security admission is the one in use." on 2026-11-17. A row "ReferenceGrant" is added in phase 6: a Gateway API object in a namespace that permits objects in another namespace to name its Services. Register's `docs/user/TERMINOLOGY.md` defines no infrastructure term and is unaffected.
 
 ## 10. Sources outside the repositories
 

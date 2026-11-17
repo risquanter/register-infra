@@ -95,7 +95,7 @@ spec:
   issuerRef: { name: register-internal, kind: ClusterIssuer }
 ```
 
-A client certificate differs in two fields: `usages: [client auth]`, and a `commonName` naming the workload, for example `register`. The server maps that name to what the client may do.
+A client certificate differs in three fields: `usages: [client auth]`, a `commonName`, and a `uris` entry naming the workload, for example `spiffe://cluster.local/ns/register/sa/register`. The server maps a name to what the client may do. PostgreSQL reads the `commonName`: with `clientcert=verify-full` it must equal the database user, so register's is `register_app`, the user of PLAN-EGC §3.12. The SpiceDB proxy of §4.6 reads the URI, because Envoy matches a principal on the URI SAN before the subject.
 
 ### 4.3 The connections
 
@@ -111,7 +111,7 @@ The table lists every connection that crosses a pod boundary after PLAN-EGC. The
 | 4 | register → PostgreSQL, 5432 | the chart's TLS setting; `pg_hba.conf` lines of type `hostssl` with `clientcert=verify-full` | JDBC `sslmode=verify-full`, `sslrootcert`, `sslcert`, `sslkey` | yes, PostgreSQL; the key format the JDBC driver accepts is unverified, T-3 |
 | 5 | Keycloak → PostgreSQL | as 4 | `KC_DB_URL` with the same parameters | yes |
 | 6 | SpiceDB → PostgreSQL | as 4 | the datastore connection URI with the same parameters | yes |
-| 7 | register → SpiceDB, and the schema runner → SpiceDB | `--grpc-tls-cert-path`, `--grpc-tls-key-path` | the client's CA bundle | unverified, T-4; the preshared key of ADR-INFRA-015 stays in either case |
+| 7 | register → SpiceDB, 8080, and the schema runner → SpiceDB, 50051 | a proxy container in each SpiceDB pod ends TLS on both ports and requires a client certificate (§4.6); SpiceDB listens on the pod's loopback address only | register's SpiceDB client with its CA, certificate and key; the runner the same | yes, the proxy. The proxy admits register to `POST /v1/permissions/check` and `POST /v1/relationships/write`, and the runner to its schema methods. The preshared key of ADR-INFRA-015 stays |
 | 8 | Envoy Gateway → OPA, 9191 | the external-authorization plugin's listener; its documented settings name no TLS option | `BackendTLSPolicy` on the `opa` Service | unverified, T-5 |
 | 9 | Envoy Gateway → Keycloak, 8080 | Keycloak's HTTPS listener (`KC_HTTPS_CERTIFICATE_FILE`, `KC_HTTPS_CERTIFICATE_KEY_FILE`) | `remoteJWKS` with a backend reference and a `BackendTLSPolicy` | not needed: the keys fetched are public |
 | 10 | browser → ArgoCD server | `server.insecure=false` with a `Certificate` | the ArgoCD route re-encrypts through a `BackendTLSPolicy` | not applicable: the client is a person with a session |
@@ -121,6 +121,8 @@ The table lists every connection that crosses a pod boundary after PLAN-EGC. The
 
 Row 9 has a second effect to check. The JWT issuer string in `infra/k8s/gateway/httproute-authenticated.yaml` is `http://keycloak.infra.svc.cluster.local/realms/register`, and Keycloak writes the issuer into every token from the address it was reached at. Moving the key fetch to HTTPS must not change the issuer string in tokens. Check T-6.
 
+Row 7 needs the proxy because SpiceDB's own TLS settings, `--grpc-tls-*` for its gRPC port and `--http-tls-*` for the HTTP port register uses, name a server certificate and no client CA. That was read from `spicedb serve --help` at v1.56.1, and the chart pins v1.53.0. With the proxy in place neither set is used, so the difference does not matter here.
+
 ### 4.4 Failing closed
 
 Every server is configured to refuse a plain connection, and every client to refuse a server without a valid certificate. The purpose is the one EGC-D-3 states: a layer removed later must make the connection fail and not downgrade it. `tests/bats/encryption.bats` asserts both directions per row: the plain attempt is refused, and the verified attempt succeeds.
@@ -128,6 +130,202 @@ Every server is configured to refuse a plain connection, and every client to ref
 ### 4.5 Renewal
 
 cert-manager replaces the files in the `Secret` 30 days before expiry, and the kubelet updates the mounted files. Whether the process then uses the new certificate depends on the process. Envoy reloads by itself. nginx and PostgreSQL reload on a signal. A JVM-built native image reads its key material once at start. How each workload picks up a renewed certificate is TLS-D-4.
+
+### 4.6 The proxy in each SpiceDB pod
+
+Ruled on 2026-11-16, in the session that ruled PLAN-EGC's EGC-D-7. SpiceDB cannot check a client certificate, so a second container in each SpiceDB pod does. The container is Envoy. Its image is the one Envoy Gateway v1.8.6 runs for the edge proxy, `docker.io/envoyproxy/envoy:distroless-v1.38.8@sha256:7ddf5ed97b84056026bbe2cf6f74e717d690bb7062e5a8ddc1bdd0e2015872e2` (`DefaultEnvoyProxyImage` in `api/v1alpha1/shared_types.go` at `v1.8.6`), so no new external artifact enters.
+
+What a request meets, in order:
+
+```
+register pod ──TLS 8080──▶ proxy (SpiceDB pod)   checks register's client certificate,
+                                                  then the method and path
+                           proxy ──127.0.0.1:18080──▶ SpiceDB HTTP gateway
+runner pod ───TLS 50051──▶ proxy                  checks the runner's certificate and gRPC method
+                           proxy ──127.0.0.1:15051──▶ SpiceDB gRPC
+kubelet ──────plain 8081─▶ proxy                  GET /healthz only, forwarded to the HTTP gateway
+```
+
+Ports 8080 and 50051 stay the Service ports, so register's `SPICEDB_URL` host and both Cilium rules keep their ports. 18080 and 15051 are chosen here and exist on the loopback address only. 8081 is chosen here as the probe port.
+
+A call register's code does not make is refused with 403 at the proxy. Register's two calls are at `AuthorizationServiceSpiceDB.scala:121` (`/v1/permissions/check`) and `BootstrapProvisionerSpiceDB.scala:56` (`/v1/relationships/write`) in the register repository.
+
+**SpiceDB's own addresses**, in `infra/helm/spicedb/templates/deployment.yaml`:
+
+```yaml
+            - name: SPICEDB_GRPC_ADDR
+              value: "127.0.0.1:15051"
+            - name: SPICEDB_HTTP_ADDR
+              value: "127.0.0.1:18080"
+```
+
+Its two `ports` entries and both probes move to the proxy container.
+
+**The proxy container**, beside SpiceDB in the same pod template:
+
+```yaml
+        - name: proxy
+          image: "{{ .Values.proxy.image.repository }}@{{ .Values.proxy.image.digest }}"
+          args: ["-c", "/etc/spicedb-proxy/config/proxy.yaml"]
+          ports:
+            - { name: grpc,  containerPort: 50051, protocol: TCP }
+            - { name: http,  containerPort: 8080,  protocol: TCP }
+            - { name: probe, containerPort: 8081,  protocol: TCP }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: proxy-config, mountPath: /etc/spicedb-proxy/config, readOnly: true }
+            - { name: spicedb-tls,  mountPath: /etc/spicedb-proxy/tls,    readOnly: true }
+          livenessProbe:
+            httpGet: { path: /healthz, port: probe }
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /healthz, port: probe }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            failureThreshold: 3
+```
+
+The pod gains two volumes: `proxy-config` from the ConfigMap below, and `spicedb-tls` from the `Secret` of the server certificate.
+
+**The proxy's configuration**, `infra/helm/spicedb/files/proxy.yaml` (new), loaded into a ConfigMap with `Files.Get` (ADR-INFRA-001 §1):
+
+```yaml
+static_resources:
+  listeners:
+    - name: http_mtls                     # register's calls
+      address: { socket_address: { address: 0.0.0.0, port_value: 8080 } }
+      filter_chains:
+        - transport_socket:
+            name: envoy.transport_sockets.tls
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext
+              require_client_certificate: true
+              common_tls_context:
+                alpn_protocols: ["h2", "http/1.1"]
+                tls_params: { tls_minimum_protocol_version: TLSv1_2 }
+                tls_certificates:
+                  - certificate_chain: { filename: /etc/spicedb-proxy/tls/tls.crt }
+                    private_key: { filename: /etc/spicedb-proxy/tls/tls.key }
+                validation_context:
+                  trusted_ca: { filename: /etc/spicedb-proxy/tls/ca.crt }
+          filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: http_mtls
+                route_config:
+                  virtual_hosts:
+                    - name: spicedb
+                      domains: ["*"]
+                      routes: [{ match: { prefix: "/" }, route: { cluster: spicedb_http } }]
+                http_filters:
+                  - name: envoy.filters.http.rbac
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBAC
+                      rules:
+                        action: ALLOW             # anything no policy allows is refused with 403
+                        policies:
+                          register:
+                            principals:
+                              - authenticated: { principal_name: { exact: "spiffe://cluster.local/ns/register/sa/register" } }
+                            permissions:
+                              - and_rules:
+                                  rules:
+                                    - header: { name: ":method", string_match: { exact: POST } }
+                                    - or_rules:
+                                        rules:
+                                          - url_path: { path: { exact: /v1/permissions/check } }
+                                          - url_path: { path: { exact: /v1/relationships/write } }
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+    - name: grpc_mtls                     # the schema runner's calls
+      address: { socket_address: { address: 0.0.0.0, port_value: 50051 } }
+      filter_chains:
+        - transport_socket:               # the same TLS settings as http_mtls
+            name: envoy.transport_sockets.tls
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext
+              require_client_certificate: true
+              common_tls_context:
+                alpn_protocols: ["h2", "http/1.1"]
+                tls_params: { tls_minimum_protocol_version: TLSv1_2 }
+                tls_certificates:
+                  - certificate_chain: { filename: /etc/spicedb-proxy/tls/tls.crt }
+                    private_key: { filename: /etc/spicedb-proxy/tls/tls.key }
+                validation_context:
+                  trusted_ca: { filename: /etc/spicedb-proxy/tls/ca.crt }
+          filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: grpc_mtls
+                route_config:
+                  virtual_hosts:
+                    - name: spicedb
+                      domains: ["*"]
+                      routes: [{ match: { prefix: "/" }, route: { cluster: spicedb_grpc } }]
+                http_filters:
+                  - name: envoy.filters.http.rbac
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBAC
+                      rules:
+                        action: ALLOW
+                        policies:
+                          runner:
+                            principals:
+                              - authenticated: { principal_name: { exact: "spiffe://cluster.local/ns/<runner namespace>/sa/runner" } }
+                            permissions:
+                              - url_path: { path: { exact: /authzed.api.v1.SchemaService/ReadSchema } }
+                              - url_path: { path: { exact: /authzed.api.v1.SchemaService/WriteSchema } }
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+    - name: probe                         # kubelet, plain, health only
+      address: { socket_address: { address: 0.0.0.0, port_value: 8081 } }
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: probe
+                route_config:
+                  virtual_hosts:
+                    - name: probe
+                      domains: ["*"]
+                      routes: [{ match: { path: /healthz }, route: { cluster: spicedb_http } }]   # any other path: 404
+                http_filters:
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+  clusters:
+    - name: spicedb_http
+      type: STATIC
+      load_assignment:
+        cluster_name: spicedb_http
+        endpoints: [{ lb_endpoints: [{ endpoint: { address: { socket_address: { address: 127.0.0.1, port_value: 18080 } } } }] }]
+    - name: spicedb_grpc
+      type: STATIC
+      typed_extension_protocol_options:
+        envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+          "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+          explicit_http_config: { http2_protocol_options: {} }
+      load_assignment:
+        cluster_name: spicedb_grpc
+        endpoints: [{ lb_endpoints: [{ endpoint: { address: { socket_address: { address: 127.0.0.1, port_value: 15051 } } } }] }]
+```
+
+The configuration has no `admin` block, so the proxy serves no administration port. The runner's namespace does not exist yet. ADR-INFRA-011 adds it, and its name replaces `<runner namespace>` then.
+
+**The certificates.** SpiceDB's server certificate is `spicedb-tls` in `infra`, in the pattern of §4.2, with the names `spicedb.infra.svc.cluster.local`, `spicedb.infra.svc` and `spicedb`. Register presents `register-client-tls`, the certificate it also presents to PostgreSQL in row 4, whose `uris` entry is the principal above. The runner's certificate is issued in its own namespace.
+
+**Availability.** SpiceDB is fail-closed for register, so it runs two replicas with a PDB (ADR-INFRA-002). Each replica carries its own proxy, so the proxy inherits the rule with no change to the replica count.
 
 ## 5. Decisions
 
@@ -177,14 +375,14 @@ Register's images must be able to do what §4.3 asks of them. That is register's
 
 ## 8. Verification
 
-Checks T-1 to T-7 are premises. They run in phase 0, before any design in this plan is final.
+Checks T-1 to T-7 are premises. They run in phase 0, before any design in this plan is final. T-4 tests the design of §4.6, which is ruled. The runner's two schema methods in §4.6 are checked against the runner's commands when ADR-INFRA-011's runner exists.
 
 | Check | Command | Settles |
 |---|---|---|
 | T-1 proxy presents a client certificate | configure `backendTLS.clientCertificateRef` on an `EnvoyProxy` resource at the pinned Envoy Gateway version; request through the gateway to an nginx with `ssl_verify_client on` | whether row 1 can be mutual. `200` means yes |
 | T-2 register can demand a client certificate | in the `register` repository: the server's HTTP library configured for TLS with client authentication required, built as the native image; `curl --cert` with and without a certificate | whether row 2 can be mutual, and what TLS-D-4 option A needs |
 | T-3 key format for JDBC | a `Certificate` with `privateKey.encoding: PKCS8`; register connects with `sslkey` pointing at it | whether the driver reads cert-manager's PEM key, or needs the DER output format |
-| T-4 SpiceDB and client certificates | `spicedb serve --help` in the pinned image, for an option naming a client CA | whether row 7 can be mutual |
+| T-4 the SpiceDB proxy | with the pod of §4.6 running: `curl --cacert ca.crt --cert register.crt --key register.key -X POST https://spicedb.infra:8080/v1/permissions/check …` from a register pod; the same to `/v1/schema/write`; the first again without `--cert`; `GET http://<pod-ip>:8081/healthz` | `200`, then `403`, then a refused handshake, then `200`. A `403` on the first means the principal string does not match the certificate's URI SAN, or SpiceDB's HTTP gateway cannot reach its own gRPC server on the loopback address |
 | T-5 OPA listener TLS | `opa run --help` in the pinned image, and the plugin's documented settings at that version | whether row 8 has TLS at all; otherwise TLS-D-3 |
 | T-6 issuer string | fetch a token after Keycloak serves HTTPS; decode its `iss` claim | the issuer string is unchanged |
 | T-7 Irmin TLS option | `docker run --rm local/irmin-prod:3.11-p2 graphql --help` | whether TLS-D-2 exists |
@@ -204,7 +402,7 @@ Checks T-1 to T-7 are premises. They run in phase 0, before any design in this p
 | ADR-INFRA-019 (new, this plan) | The responsibilities of §3. The internal CA. Mutual TLS per TLS-D-1. Failing closed. The table of connections. |
 | ADR-INFRA-018, written by PLAN-EGC | Gains a pointer to ADR-INFRA-019 for the second layer of EGC-D-3. |
 | ADR-INFRA-006 | Compliant. No `Secret` crosses a namespace, and no key is committed. A new section records that certificate keys are created in the cluster and are outside SOPS. |
-| ADR-INFRA-015 | §1 stands. The preshared key stays whether or not row 7 is mutual. |
+| ADR-INFRA-015 | §1 stands: the preshared key stays. §6 records the proxy of §4.6 and the narrower residual it leaves. |
 | ADR-INFRA-012, ADR-INFRA-016 | Bind any container added under TLS-D-2, TLS-D-3 or TLS-D-4. |
 | ADR-INFRA-002 | A TLS-terminating container in front of a fail-closed component inherits its replica rule. |
 | ADR-INFRA-003 | The `Certificate` kind is added to the namespace whitelist of each AppProject that gains one. That is decision trigger 1 of the working protocol, and phase 0 presents the exact whitelist change. |

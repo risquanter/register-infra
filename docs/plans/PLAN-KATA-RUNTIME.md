@@ -88,7 +88,7 @@ Checks K-1 to K-5 are premises. They run first, on the node of §4.
 | Check | Command | Settles |
 |---|---|---|
 | K-1 Kata runs on the cluster | one pod with `runtimeClassName: kata` in a scratch namespace; `kubectl exec <pod> -- uname -r` against `uname -r` on the node | the pod is Ready and the two kernel versions differ |
-| K-2 admission | the same pod created in the `register` namespace | the `restricted` Pod Security level and Kyverno's `inject-seccomp-profile.yaml` admit it unchanged |
+| K-2 admission | the same pod created in the `register` namespace | the `restricted` Pod Security level admits it unchanged |
 | K-3 cost | node memory before and after ten idle Kata pods | the memory each guest adds |
 | K-4 volume in a guest | an Irmin pod under Kata writes, restarts and re-reads its data directory on a `local-path` volume | whether KATA-D-1 option C is possible for the store |
 | K-5 the proxy's runtime class | set the runtime class on the proxy's pod template through the `EnvoyProxy` resource at the pinned version | whether KATA-D-1 option C is possible for the proxy |
@@ -116,7 +116,6 @@ Checks K-1 to K-5 are premises. They run first, on the node of §4.
 | ADR-INFRA-012 | The Kata release is T1. Its approval record is written at the pin. |
 | ADR-INFRA-014 | The runtime class is an environment-coupled value where KATA-D-2 rules option B. |
 | ADR-INFRA-003 | `RuntimeClass` is cluster-scoped. It is added to the `platform` AppProject's cluster whitelist, which is decision trigger 1 of the working protocol. Phase 0 presents the exact change. |
-| ADR-INFRA-008 | Compliant if K-2 passes. If Kyverno's mutation does not fit a Kata pod, that is a deviation to present. |
 
 ## 9. File scope
 
