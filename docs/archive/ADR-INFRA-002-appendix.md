@@ -1,5 +1,9 @@
 # ADR-INFRA-002 Appendix: OPA Namespace Isolation Analysis
 
+> **Superseded.** ADR-INFRA-002 §4 now moves OPA to `opa-system` and states the reason.
+> This analysis argued for deferring the move and planned it with Istio resources,
+> which no longer exist.
+
 This appendix provides the full technical analysis behind Decision §4 in
 [ADR-INFRA-002](ADR-INFRA-002.md) — the decision to plan OPA namespace isolation
 as a future improvement while maintaining co-location in the `register` namespace

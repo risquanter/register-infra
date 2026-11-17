@@ -51,7 +51,6 @@ ArgoCD-applied workloads:
 | Chart | Vendor repo | Rationale |
 |---|---|---|
 | `bitnami/postgresql` | `https://charts.bitnami.com/bitnami` | Bitnami is the authoritative chart publisher for this image; chart complexity (StatefulSet, PVC, initdb, PDB, metrics) exceeds cost of local replication |
-| `kyverno/kyverno` | `https://kyverno.github.io/kyverno/` | CNCF-graduated project; chart publisher is the primary maintainer org; CRD count (22) makes local chart maintenance impractical |
 
 Terraform-installed platform charts (bootstrap layer):
 
@@ -152,7 +151,6 @@ targetRevision: "18.5.5"
 |---|---|
 | `infra/helm/*/` | All local charts — default pattern |
 | `infra/argocd/apps/postgresql.yaml` | Approved upstream with rationale comment |
-| `infra/argocd/apps/kyverno.yaml` | Approved upstream with rationale comment |
 | `infra/argocd/apps/spicedb.yaml` | Local chart — official chart unavailable |
 | `infra/terraform/modules/platform/main.tf` | Approved upstream platform charts — Terraform-installed, pinned in `modules/platform/variables.tf`, recorded in ADR-INFRA-012 §7 |
 

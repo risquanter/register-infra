@@ -29,6 +29,10 @@ register-admin           /admin, /admin/ prefix                  authorization: 
 register-authenticated   / prefix (everything else)              jwt required + Allow any validated token + extAuth
 ```
 
+Each rule names the backend that serves it: `register:8090` for the API paths and `frontend:8080` for files and browser navigation (ADR-INFRA-007 §2). OPA runs in `opa-system` (ADR-INFRA-002 §4), and the SecurityPolicies name its Service there under a `ReferenceGrant`.
+
+The proxy's access log carries no request path. A capability URL holds the workspace key, which is a credential, so the path is left out of every log line. The route name records which class of path a request took.
+
 ### 2. The filter order: remove, route, validate, authorize, call OPA
 
 Identity headers are removed by a `ClientTrafficPolicy` on the Gateway, whose `earlyRequestHeaders` act before a route is chosen. An `EnvoyProxy` moves external authorization behind the authorization filter, because the default order runs it before JWT validation.
@@ -49,12 +53,12 @@ The resulting chain: headers removed → route chosen → JWT validated, claims 
 
 ### 3. The proxy pods run in the Gateway's namespace
 
-Envoy Gateway runs in Gateway Namespace Mode, watching only `register`. The proxy Deployment for `register-ingress` runs in `register`, under that namespace's Pod Security level and NetworkPolicies, and its pods carry `gateway.envoyproxy.io/owning-gateway-name: register-ingress`.
+Envoy Gateway runs in Gateway Namespace Mode, watching `register` and `opa-system`. The proxy Deployment for `register-ingress` runs in `register`, under that namespace's Pod Security level and NetworkPolicies, and its pods carry `gateway.envoyproxy.io/owning-gateway-name: register-ingress`. `opa-system` is watched because the controller resolves a backend Service only in a namespace it watches.
 
 ```hcl
 config.envoyGateway.provider.kubernetes = {
   deploy = { type = "GatewayNamespace" }
-  watch  = { type = "Namespaces", namespaces = ["register"] }
+  watch  = { type = "Namespaces", namespaces = ["register", "opa-system"] }
 }
 ```
 
@@ -70,6 +74,8 @@ spec:
     - from: [{ podSelector: { matchLabels: { app.kubernetes.io/name: register } } }]
       ports: [{ protocol: TCP, port: 8080 }]
 ```
+
+The register server trusts the identity headers it receives, so its port 8090 is admitted from the edge proxy pods only. No other pod can hand it an identity.
 
 The one `world` ingress rule selects the proxy pods and admits their HTTPS container port. Envoy Gateway serves a listener below 1024 from a container port 10000 higher, so the listener on 443 is served from 10443, and Cilium sees 10443.
 
@@ -141,9 +147,9 @@ ingress:
 
 | Location | Pattern |
 |----------|---------|
-| `infra/k8s/gateway/` | GatewayClass, Gateway, Certificate, three HTTPRoutes with one SecurityPolicy each, ClientTrafficPolicy, EnvoyProxy (§1, §2) |
+| `infra/k8s/gateway/` | GatewayClass, Gateway, Certificate, three HTTPRoutes with one SecurityPolicy each, ClientTrafficPolicy, EnvoyProxy with the access-log format, ReferenceGrant for OPA (§1, §2) |
 | `infra/terraform/modules/platform/main.tf` | Envoy Gateway release in Gateway Namespace Mode (§3); Cilium with kube-proxy replacement and WireGuard (§5) |
-| `infra/k8s/network-policy/` | Default-deny and per-port rules (§4); `envoy-gateway.yaml` for the proxy's egress |
+| `infra/k8s/network-policy/` | Default-deny and per-port rules (§4); `envoy-gateway.yaml` for the proxy's egress; `opa-system.yaml` for OPA |
 | `tests/conftest/policy/securitypolicy.rego`, `httproute.rego`, `gateway.rego`, `combined/edge.rego` | Static checks of §1 and §2, including one policy per route |
 | `tests/bats/header-security.bats`, `encryption.bats` | Live checks of the filter chain and of WireGuard |
 

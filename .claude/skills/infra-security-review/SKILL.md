@@ -504,12 +504,13 @@ deviation silently breaks the entire identity model.*
   The default seccomp policy is `Unconfined` — the container can make any
   syscall. RuntimeDefault applies the container runtime's built-in policy,
   blocking >100 dangerous syscalls (including `ptrace`, `mount`, direct disk
-  writes). Admission controllers may inject this automatically for some
-  namespaces but not others.
-  Repo-specific: Kyverno injects `RuntimeDefault` for the `register` namespace;
-  the `infra` namespace (baseline PSS) needs it explicit in the chart.
-  → **SHOULD-FIX** if `seccompProfile` is absent in the pod security context
-  on a namespace not covered by automatic injection.
+  writes).
+  Repo-specific: no admission controller adds the profile. The `register` and
+  `opa-system` namespaces enforce the `restricted` Pod Security level, which
+  refuses a pod without it; the edge proxy pod gets it from the `EnvoyProxy`'s
+  pod security context. The `infra` namespace (baseline PSS) does not refuse
+  such a pod, so each chart states the profile itself.
+  → **SHOULD-FIX** if `seccompProfile` is absent in the pod security context.
 
 - **Do admission policies that block non-compliant pods use `Enforce` mode
   (not `Warn` or `Audit` alone)?**

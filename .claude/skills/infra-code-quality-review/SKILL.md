@@ -1,6 +1,6 @@
 ---
 name: infra-code-quality-review
-description: "Functional-correctness and maintainability review for register-infra: Helm charts, ArgoCD apps, Gateway API and Envoy Gateway manifests, Kyverno policies, NetworkPolicies, OPA Rego, conftest policies, Terraform. Checks that what should work, works. Load when performing a pre-commit review, reviewing a diff, or auditing completed implementation work. Trust-boundary and attack-surface checks are owned by infra-security-review."
+description: "Functional-correctness and maintainability review for register-infra: Helm charts, ArgoCD apps, Gateway API and Envoy Gateway manifests, NetworkPolicies, OPA Rego, conftest policies, Terraform. Checks that what should work, works. Load when performing a pre-commit review, reviewing a diff, or auditing completed implementation work. Trust-boundary and attack-surface checks are owned by infra-security-review."
 user-invocable: true
 argument-hint: "files or diff to review (attach changed files, or describe the scope)"
 ---
@@ -51,7 +51,7 @@ Check all ADRs in `docs/adr/` that are relevant to the diff. All are in force.
 
 **Quality-owned checklist (MUST-FIX if violated):**
 
-- [ ] Kyverno operator resources in `kyverno` project; ClusterPolicy instances in `platform` (ADR-INFRA-008)
+- [ ] OPA's Application is in `platform` and deploys into `opa-system`, with the `ReferenceGrant` there and `opa-system` in Envoy Gateway's watch list (ADR-INFRA-002 §4)
 - [ ] Every ArgoCD Application references a project that exists (ADR-INFRA-003; referential checks in Pass 5)
 - [ ] Every flow a new workload needs has a rule on the destination's container port, in both directions where both are default-deny (ADR-INFRA-018 §4; see Pass 3)
 - [ ] Every HTTPRoute is named by exactly one SecurityPolicy (ADR-INFRA-018 §1; `conftest test --combine` with `tests/conftest/policy/combined/`)
@@ -138,7 +138,7 @@ For new or changed ArgoCD Application or AppProject manifests:
 - Does every Application reference a `project` that exists in `infra/argocd/projects/`? → **MUST-FIX** if referencing a non-existent project.
 - Does the project's `destinations` include the Application's target namespace? → **MUST-FIX** if not.
 - Does the project's `namespaceResourceWhitelist` cover every kind the chart creates? Render and diff with `helm template | grep "^kind:"`. → **MUST-FIX** if gap.
-- For upstream charts: is `syncOptions: [ServerSideApply=true]` present when the chart creates CRDs > 256KB? → **MUST-FIX** if annotation limit will be exceeded (ADR-INFRA-008 §3).
+- For upstream charts: is `syncOptions: [ServerSideApply=true]` present when the chart creates CRDs larger than 256 KB? Client-side apply stores the whole object in an annotation, which Kubernetes caps at 256 KB, so the sync fails. → **MUST-FIX** if the limit will be exceeded.
 - Does `CreateNamespace=false` appear for namespaces managed by the `namespaces` Helm chart? Allowing ArgoCD to create a namespace bypasses PSS labels and LimitRange. → **SHOULD-FIX.**
 
 Whitelist minimization, default-project usage, destination blast radius, and

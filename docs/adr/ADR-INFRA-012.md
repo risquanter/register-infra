@@ -96,7 +96,6 @@ Approved upstream charts are recorded below; all others require a new entry here
 | Chart | Vendor repo | Cooldown elapsed | Reviewed |
 |---|---|---|---|
 | `bitnami/postgresql` | `https://charts.bitnami.com/bitnami` | Pre-ADR | 2026-07-05 |
-| `kyverno/kyverno` | `https://kyverno.github.io/kyverno/` | Pre-ADR | 2026-07-05 |
 
 **Terraform-installed platform charts** — the bootstrap layer, installed by the Helm
 provider in `infra/terraform/modules/platform/main.tf` and pinned by exact chart
@@ -200,7 +199,6 @@ source:
 |---|---|
 | `infra/helm/*/` | Local charts — T2 default pattern (ADR §7, ADR-INFRA-016) |
 | `infra/argocd/apps/postgresql.yaml` | T1 approved upstream with approval record |
-| `infra/argocd/apps/kyverno.yaml` | T1 approved upstream with approval record |
 | `infra/argocd/apps/spicedb.yaml` | Local chart — official T1 chart unavailable (ADR-INFRA-016) |
 | `infra/terraform/envs/*/versions.tf` (providers) | T1/T4 Terraform providers — exact `=` pin + §6 approval record; checksums in each env root's committed `.terraform.lock.hcl` |
 | `infra/terraform/modules/platform/main.tf` (Helm releases) | T1 platform charts — approved upstream, exact version pinned in `modules/platform/variables.tf`, recorded in §7 |

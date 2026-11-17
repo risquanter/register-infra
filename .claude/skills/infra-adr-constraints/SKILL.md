@@ -1,6 +1,6 @@
 ---
 name: infra-adr-constraints
-description: "Agent-efficient distillation of all accepted ADRs for the register-infra project. Load during any planning or implementation phase that introduces new Helm charts, ArgoCD apps, Gateway API or Envoy Gateway manifests, NetworkPolicies, SOPS secrets, or Kyverno policies. Use for: ADR compliance review, pre-implementation planning, architecture alignment checks, security boundary questions."
+description: "Agent-efficient distillation of all accepted ADRs for the register-infra project. Load during any planning or implementation phase that introduces new Helm charts, ArgoCD apps, Gateway API or Envoy Gateway manifests, NetworkPolicies, or SOPS secrets. Use for: ADR compliance review, pre-implementation planning, architecture alignment checks, security boundary questions."
 user-invocable: true
 ---
 
@@ -34,8 +34,8 @@ records the traps that live between them.
 | Namespace PSS labels + LimitRange | namespaces Helm chart (`infra/helm/namespaces/`) | `kubectl label` manual, ArgoCD `CreateNamespace=true` alone |
 | Fail-closed component replicas | `replicaCount: ≥2` + PDB `minAvailable: 1` | Single-replica deployment |
 | ArgoCD blast-radius scoping | Dedicated AppProject with explicit resource whitelists | `project: default` |
-| Kyverno operator resources (CRDs, webhooks, ClusterRoles) | `kyverno` AppProject | `platform` AppProject |
-| Kyverno policy instances (ClusterPolicy) | `platform` AppProject | `kyverno` AppProject |
+| OPA's Deployment and the ConfigMap holding its policy | `platform` AppProject, namespace `opa-system` | The `app` AppProject; the `register` namespace |
+| Request path in the edge's access log | Nowhere: the `EnvoyProxy` access-log format omits it | Envoy Gateway's default format, which logs `x-envoy-origin-path` |
 
 ---
 
@@ -52,13 +52,13 @@ records the traps that live between them.
 | Default-deny-all + one rule per flow on the destination's container port | Every namespace | ADR-INFRA-018 §4 |
 | DNS egress rule (UDP+TCP port 53) | Every default-deny namespace | ADR-INFRA-004 §5 |
 | SOPS-encrypted Secret per namespace | Every credential delivered to a pod | ADR-INFRA-006 |
-| `syncOptions: [ServerSideApply=true]` | Any Application whose chart creates CRDs > 256KB | ADR-INFRA-008 §3 |
 | OPA reads `x-user-roles` header via `json.unmarshal` | `allow.rego` role extraction | ADR-INFRA-009 §2 |
 | `deny` conditions integrated via `not denied` inside `allow` | `allow.rego` decision path | ADR-INFRA-009 §3 |
 | `failOpen: false` with consequence comment referencing ADR-INFRA-002 | Every `SecurityPolicy` `extAuth` | ADR-INFRA-002 §3 |
 | Three routes: `register-public` (`jwt.optional`), `register-admin` (`defaultAction: Deny`, `/admin` exact + `/admin/` prefix), `register-authenticated` (token required) | `register` edge policy | ADR-INFRA-007 §3, ADR-INFRA-018 §1 |
 | API paths (`/w/` without `text/html` in `Accept`, `/workspaces`, `/distribution`, `/health`, `/docs`) routed to `register:8090`; `/w/` with `text/html` and every other path to `frontend:8080` | The rules of the three routes | ADR-INFRA-007 §2, §3 |
 | Register's port 8090 admitted from the edge proxy pods only | `infra/k8s/network-policy/register.yaml` | ADR-INFRA-007 §1 |
+| OPA in `opa-system`: its own default-deny, DNS egress, port 9191 admitted from the edge proxy pods; a `ReferenceGrant` there for the SecurityPolicies in `register`; `opa-system` in Envoy Gateway's watch list | `infra/k8s/network-policy/opa-system.yaml`, `infra/k8s/gateway/referencegrant.yaml`, the platform module's Envoy Gateway release | ADR-INFRA-002 §4, ADR-INFRA-018 §3 |
 | HTTPS-only Gateway on :443, cert from a cert-manager ClusterIssuer | External ingress (`infra/k8s/gateway/gateway.yaml`) | ADR-INFRA-013 §2 |
 | `world` ingress allow scoped to the proxy pods (`gateway.envoyproxy.io/owning-gateway-name: register-ingress`) on container port 10443 only | The single public front door under default-deny | ADR-INFRA-013 §3 |
 | Cilium `kubeProxyReplacement: true`, k3s without kube-proxy, `encryption.type: wireguard` | The platform module's Cilium release | ADR-INFRA-013 §1, ADR-INFRA-018 §5 |
@@ -108,7 +108,6 @@ records the traps that live between them.
 | Chart | Vendor repo |
 |---|---|
 | `bitnami/postgresql` | `https://charts.bitnami.com/bitnami` |
-| `kyverno/kyverno` | `https://kyverno.github.io/kyverno/` |
 
 ---
 
@@ -145,12 +144,16 @@ An upstream chart is admissible only when all three ADR-INFRA-016 §2 conditions
 failOpen: false
 ```
 
+❌ NEVER deploy OPA into the application's namespace or from the `app` AppProject.
+✅ INSTEAD: OPA's Application is in `platform` and deploys into `opa-system` (ADR-INFRA-002 §4).
+*Rationale: the `app` project and the `deployer` Role may write Deployments and ConfigMaps in `register`, which is what OPA and its policy are.*
+
 ---
 
 ### AppProject Scoping (ADR-INFRA-003)
 
 ❌ NEVER use `project: default` for any Application except the root App of Apps.
-✅ INSTEAD: assign each Application to its scoped project (`platform`, `infra`, `app`, `kyverno`).
+✅ INSTEAD: assign each Application to its scoped project (`platform`, `infra`, `app`).
 
 ❌ NEVER use wildcards in `namespaceResourceWhitelist` or `clusterResourceWhitelist`.
 ✅ INSTEAD: enumerate exactly the kinds the chart creates. Audit with `helm template | grep "^kind:"`.
@@ -180,6 +183,10 @@ failOpen: false
 ❌ NEVER create a default-deny namespace without a DNS egress rule.
 ✅ INSTEAD: include `allow-egress-dns` (UDP+TCP port 53) in every default-deny namespace (ADR-INFRA-004 §5).
 
+❌ NEVER leave the edge proxy on Envoy Gateway's default access-log format.
+✅ INSTEAD: an `EnvoyProxy` `telemetry.accessLog` format with no path field (ADR-INFRA-018 §1).
+*Rationale: the default format logs `x-envoy-origin-path`, and a capability URL's path is the workspace key.*
+
 ---
 
 ### Secrets (ADR-INFRA-006)
@@ -192,16 +199,6 @@ failOpen: false
 
 ❌ NEVER add DB_* env vars for a service that uses in-memory storage.
 ✅ INSTEAD: defer DB_* wiring until the backing store is implemented; document with ADR-INFRA-006 comment.
-
----
-
-### Kyverno Isolation (ADR-INFRA-008)
-
-❌ NEVER put Kyverno operator resources (CRDs, MutatingWebhookConfiguration, ClusterRole) in the `platform` project.
-✅ INSTEAD: dedicated `kyverno` AppProject for the operator; `platform` holds ClusterPolicy instances only.
-
-❌ NEVER set `failurePolicy: Fail` on a mutation-only Kyverno policy.
-✅ INSTEAD: `failurePolicy: Ignore` — PSS admission is the enforcement backstop.
 
 ---
 
@@ -327,7 +324,10 @@ project convention at T3/T4 rather than a §6 mandate.
 ✅ INSTEAD: one key per caller (SpiceDB's own secret carries the comma-separated list); each caller holds only its own key in a per-namespace secret.
 
 ❌ NEVER admit SpiceDB from any pod other than its callers.
-✅ INSTEAD: Cilium admits SpiceDB from the register pod and the runner only. The write gate of §2–§5 is retired; the accepted residual (any key holder may write any relation type) is recorded in §6.
+✅ INSTEAD: Cilium admits SpiceDB from the register pod and the runner only. The write gate of §2–§5 is retired. A proxy container in each SpiceDB pod ends mutual TLS and admits each caller to its own calls: register to `POST /v1/permissions/check` and `POST /v1/relationships/write`, the runner to its schema calls (§6). The accepted residual is recorded in §6.
+
+❌ NEVER add a SpiceDB call to register's code without adding it to the proxy's list.
+✅ INSTEAD: the call and the proxy's route list change together; otherwise the new call is refused with 403.
 
 ---
 
@@ -342,6 +342,7 @@ change. Coverage completeness does not fix that. So do not wait to notice a gap
 |---|---|
 | A toolchain version, a CI workflow, or a task command | ADR-INFRA-017, ADR-INFRA-012 |
 | Replica count, a PDB, or any fail-closed component's availability | ADR-INFRA-002, ADR-INFRA-010 |
+| OPA's namespace, its Application, or the Envoy Gateway watch list | ADR-INFRA-002, ADR-INFRA-018, ADR-INFRA-003 |
 | Where a Helm chart comes from | ADR-INFRA-016, ADR-INFRA-012, ADR-INFRA-010 |
 | The SpiceDB schema or any permission it names | ADR-INFRA-011, ADR-INFRA-010 — and the application repo |
 | An L7 control: JWT validation, header stripping, OPA ext_authz, a route or a SecurityPolicy | ADR-INFRA-018, ADR-INFRA-005, ADR-INFRA-009, ADR-INFRA-007 |
@@ -367,6 +368,8 @@ creates a new interaction adds a row here.
 | 005 × 018 | ADR-INFRA-005's static conftest layer is where ADR-INFRA-018's edge controls are actually asserted — `gateway.rego` checks the `ClientTrafficPolicy` removes `x-user-id`, `x-user-email` and `x-user-roles`, and `combined/edge.rego` checks one `SecurityPolicy` per route. The one-policy rule needs every manifest at once, so it runs only under `conftest test --combine`; the per-file run never loads it. Change 018's header set without the Rego and the test still passes while the control is wrong. |
 | 013 × 018 × 005 | ADR-INFRA-013 §2 fixes the listener at 443, ADR-INFRA-018 §4 makes Cilium enforce container ports, and Envoy Gateway serves listener 443 from container port 10443. A `world` rule on 443 reads as matching 013 and admits nothing; the conftest front-door rule names 10443 for the same reason. |
 | 011 × 006 | The SpiceDB pre-shared key has two sanctioned delivery paths — a CI secret, or a mounted SOPS volume. Its handling rules come from ADR-INFRA-006 and its delivery from ADR-INFRA-011, so neither ADR alone tells you whether a given arrangement is correct. |
+| 002 × 018 | OPA in `opa-system` is reached by the SecurityPolicies in `register` only when three things hold together: a `ReferenceGrant` in `opa-system` naming the `SecurityPolicy` kind, `opa-system` in Envoy Gateway's watch list, and the Cilium rule on port 9191 across the namespaces. Without the grant or the watch entry the policy's backend does not resolve, and with `failOpen: false` every request on the two OPA-calling routes is refused. Each record states one of the three. |
+| 015 × the application | Register's SpiceDB calls are listed twice: in register's code and in the route list of the proxy in each SpiceDB pod. A call added to the code alone is refused with 403, and register treats that as a denied permission, so the failure reads as an authorization result. |
 | 007 × the application | The list of API paths exists twice: in the nginx config of the frontend image, built in the `register` repository and used as written by Docker Compose, and in the `HTTPRoute` rules here. A path added to nginx alone reaches the frontend in the cluster, nginx forwards it, and Cilium drops the connection to the register server, so the caller gets an error from nginx. Nothing in either repository's static checks sees the difference; the live test that compares the two lists does. |
 | 007 × 018 | Path classes are decided by **route matching**, not by policy evaluation order. Gateway API picks the most specific match, so `/admin` reaches `register-admin` (Deny) and `/w/…` reaches `register-public` only while those routes match exactly what they name. A `PathPrefix` of `/admin/` does not match the request `/admin`, which then falls through to `register-authenticated` and is served to any token holder. Widening `register-public`'s matches serves a protected path with no token. `httproute.rego` pins both routes' matches. |
 
@@ -404,9 +407,9 @@ All ADRs present in `docs/adr/` are live regardless of their "Status:" field.
 Deletion is the only form of archival — a file that exists is in force.
 Treat every existing ADR document as accepted for alignment purposes.
 
-Current ADRs in force: ADR-INFRA-001 through ADR-INFRA-018, plus the
-ADR-INFRA-002 appendix, which carries detail belonging to its parent and rules
-no subject of its own. ADR-INFRA-004 is partly superseded by ADR-INFRA-018;
+Current ADRs in force: ADR-INFRA-001 through ADR-INFRA-018, except
+ADR-INFRA-008, which is retired and lives in `docs/archive/`. The appendices of
+ADR-INFRA-002 and ADR-INFRA-004 are archived there too. ADR-INFRA-004 is partly superseded by ADR-INFRA-018;
 only its §5 is in force, and each superseded section is marked where it sits.
 ADR-INFRA-015's §2–§5 are retired the same way. `ADR-00X.md` is the authoring
 template for a new ADR and is not a decision record.

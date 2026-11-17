@@ -142,7 +142,7 @@ A bats failure or conftest violation encountered during work is **yours to fix**
    - [ ] Every pod-to-pod flow has a rule on the destination's container port (ADR-INFRA-018 §4)
    - [ ] One SecurityPolicy per HTTPRoute; header removal in the ClientTrafficPolicy; ext_authz after rbac in the EnvoyProxy (ADR-INFRA-018 §1, §2)
    - [ ] New secrets are SOPS-encrypted per-namespace (ADR-INFRA-006)
-   - [ ] Kyverno operator resources stay in `kyverno` project; ClusterPolicy in `platform` (ADR-INFRA-008)
+   - [ ] OPA deploys into `opa-system` from the `platform` project (ADR-INFRA-002 §4)
    - [ ] OPA reads edge-injected headers, not `input.parsed_jwt` (ADR-INFRA-009)
    - [ ] `deny` conditions integrated into `allow` rule, not as independent rules (ADR-INFRA-009)
 3. Notify user on any compliance issue found. Wait for decision before marking phase complete.

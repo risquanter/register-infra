@@ -145,13 +145,11 @@ docs/
     ADR-00X.md                  #   template
     ADR-INFRA-001.md            #   Configuration single-source-of-truth
     ADR-INFRA-002.md            #   Fail-closed components require availability guarantees
-    ADR-INFRA-002-appendix.md   #   OPA namespace isolation analysis
     ADR-INFRA-003.md            #   AppProject scoping — least-privilege ArgoCD boundaries
     ADR-INFRA-004.md            #   Defense-in-depth — layered network and identity controls
     ADR-INFRA-005.md            #   Testing strategy — tool selection and skip semantics
     ADR-INFRA-006.md            #   Per-namespace SOPS secrets (DB credentials)
     ADR-INFRA-007.md            #   SPA serving strategy — nginx frontend + Envoy Gateway ingress
-    ADR-INFRA-008.md            #   Kyverno admission mutation — policy-based pod patching
     ADR-INFRA-009.md            #   BeyondCorp identity model — infrastructure-asserted headers
     ADR-INFRA-010.md            #   SpiceDB runtime — Helm deployment, network isolation, fail-closed availability
     ADR-INFRA-011.md            #   SpiceDB schema lifecycle — in-cluster CI runner pattern
@@ -553,7 +551,7 @@ before starting a bootstrap guide; revisit as needed.
 | **RBAC** | Role-Based Access Control — Kubernetes' permission system. Who can do what, in which namespace. |
 | **PVC** | Persistent Volume Claim — request for disk storage that survives pod restarts. Used by PostgreSQL. |
 | **LimitRange** | Namespace-scoped default and ceiling for CPU and memory per container. A pod that declares no resource requests gets the namespace default. |
-| **Admission controller** | A component the Kubernetes API server calls before it stores a resource, which can reject the resource or modify it. Kyverno is ours. |
+| **Admission controller** | A component the Kubernetes API server calls before it stores a resource, which can reject the resource or modify it. Pod Security admission is the one in use. |
 
 ### Networking and security
 

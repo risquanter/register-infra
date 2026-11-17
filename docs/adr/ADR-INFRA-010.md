@@ -136,7 +136,7 @@ credentials:
 |----------|--------|
 | `infra/helm/spicedb/` | Local chart: Deployment (digest-pinned image), Service (8080/50051), PDB, db-init Job, migrate Job (Decision §1, §2) |
 | `infra/argocd/apps/spicedb.yaml` | ArgoCD Application — local chart, project `infra` (Decision §1) |
-| `infra/k8s/network-policy/infra.yaml` | `allow-ingress-spicedb-from-register` (8080), `allow-egress-spicedb-to-postgres` (5432), `allow-ingress-spicedb-healthcheck` (CiliumNetworkPolicy, probe SNAT CIDR), commented runner stub (Decision §3) |
+| `infra/k8s/network-policy/infra.yaml` | `allow-ingress-spicedb-from-register` (8080), `allow-egress-spicedb-to-postgres` (5432), commented runner stub (Decision §3) |
 | `infra/secrets/spicedb.enc.yaml`, `infra/secrets/spicedb-register.enc.yaml` | SOPS-encrypted per-namespace secrets (Decision §4) |
 | `infra/argocd/projects/infra.yaml` | `batch/Job` in `namespaceResourceWhitelist` for the db-init and migrate Jobs |
 

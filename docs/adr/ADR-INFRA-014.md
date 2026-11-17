@@ -90,7 +90,7 @@ and need no overlay.
 
 ```
 infra/k8s/
-  shared/gateway/..., network-policy/..., rbac/..., kyverno/...   # every file except the issuers
+  shared/gateway/..., network-policy/..., rbac/...   # every file except the issuers
   local/cert-manager/selfsigned-issuer.yaml
   hetzner/cert-manager/acme-issuer.yaml
 ```

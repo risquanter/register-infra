@@ -1,6 +1,6 @@
 # ADR-INFRA-008: Kyverno Admission Mutation — Replacing PostSync Hooks with Policy-Based Pod Patching
 
-**Status:** Accepted  
+**Status:** Retired. Its obsolescence criterion is met: the Envoy Gateway proxy pod declares `seccompProfile: RuntimeDefault` through its `EnvoyProxy` resource, and Kyverno is removed (PLAN-EGC, EGC-D-7).  
 **Date:** 2026-03-18  
 **Tags:** kyverno, pss, admission-controller, seccomp, gitops
 

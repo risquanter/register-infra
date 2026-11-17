@@ -125,6 +125,14 @@ Cilium admits SpiceDB only from the register pod and the runner. Each caller hol
 own key (§1), so a leaked key is identified and revoked alone. Any caller holding a valid
 key may write any relation type.
 
+A proxy container in each SpiceDB pod narrows what each caller may call. It ends
+mutual TLS, identifies the caller by its client certificate, and admits register to
+two calls only: `POST /v1/permissions/check` and `POST /v1/relationships/write`. Those
+are the two register's code makes. The runner is admitted to its schema calls only.
+Every other call is refused with 403 before it reaches SpiceDB: from register, schema
+writes, deletion of relationships by filter (`/v1/relationships/delete`) and bulk
+imports among them. The proxy and its configuration are written in PLAN-TLS.
+
 ```yaml
 # infra/k8s/network-policy/infra.yaml — the register side. The runner's rule
 # (port 50051) is added with the runner namespace (ADR-INFRA-011).
@@ -138,7 +146,9 @@ spec:
 ```
 
 **Accepted residual:** a compromised register server may write any relation type,
-including team- and organisation-level relations. The boundary between tenants is one
+including team- and organisation-level relations, and may delete any relationship it
+names, because a write request carries a delete operation per relationship. It cannot
+rewrite the schema, delete relationships by filter or import them in bulk. The boundary between tenants is one
 SpiceDB per tenant. It needs a tenant concept in the application's model, which does not
 exist yet.
 

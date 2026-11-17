@@ -277,7 +277,7 @@ kubectl get namespace register -o jsonpath='{.metadata.labels}' | jq
 kubectl -n register logs -l gateway.envoyproxy.io/owning-gateway-name=register-ingress --tail=50 -f
 
 # OPA decision logs (input.attributes.request.http.headers shows what the proxy forwarded)
-kubectl -n register logs -l app.kubernetes.io/name=opa --tail=50 -f
+kubectl -n opa-system logs -l app.kubernetes.io/name=opa --tail=50 -f
 
 # Cilium drops (a rule that should admit a flow and does not)
 kubectl -n kube-system exec ds/cilium -- cilium-dbg monitor --type drop

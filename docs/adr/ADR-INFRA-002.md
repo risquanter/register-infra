@@ -1,6 +1,6 @@
 # ADR-INFRA-002: Fail-Closed Components Require Availability Guarantees
 
-**Status:** Accepted  
+**Status:** Accepted (§4 awaiting implementation)  
 **Date:** 2026-03-05  
 **Tags:** availability, opa, security, pdb, fail-closed, namespace-isolation
 
@@ -53,19 +53,31 @@ Every `failOpen: false` or equivalent setting must include a comment stating the
 failOpen: false
 ```
 
-### 4. OPA Namespace Isolation — Future Improvement (Not Yet Implemented)
+### 4. OPA Runs in Its Own Namespace, `opa-system`
 
-OPA should be moved to a dedicated `opa-system` namespace in a future iteration. This is recorded as a decision point to prevent drift, not as a currently implemented pattern.
+OPA is the authorization decision point, so the permissions that deploy the application do not reach it. Two such permissions reach the `register` namespace. The `app` AppProject deploys into `register` and may create `Deployment` and `ConfigMap` objects, which is what OPA and its policy are. The `deployer` Role in `register` grants create, update and delete on the same kinds. Neither reaches `opa-system`. OPA's Application is in the `platform` AppProject.
 
-**Rationale**: OPA is the authorization decision point. In the `register` namespace, the NetworkPolicy `allow-ingress-opa-from-gateway` is the one rule that keeps a compromised application pod from OPA's port. Moving OPA to a separate namespace adds a namespace boundary: its own default-deny, Pod Security level and policy set, which no application pod shares.
+The network path does not change: Cilium admits OPA's port from the edge proxy pods only, inside a namespace or across one.
 
-**What changes when implemented**:
+The edge proxy names OPA in another namespace, which Gateway API permits only through a `ReferenceGrant` in `opa-system`. The Envoy Gateway controller watches `opa-system` so that it can resolve that Service. In Gateway Namespace Mode a watched namespace gives the controller a Role that may write Services, ConfigMaps and Deployments there. That adds no power over the authorization decision: the controller already writes the proxy's configuration, which decides whether OPA is called at all.
 
 ```yaml
 apiVersion: v1
 kind: Namespace
 metadata:
   name: opa-system
+---
+# Gateway API: lets the SecurityPolicies in register name the OPA Service here
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: allow-register-securitypolicies
+  namespace: opa-system
+spec:
+  from:
+    - { group: gateway.envoyproxy.io, kind: SecurityPolicy, namespace: register }
+  to:
+    - { group: "", kind: Service, name: opa }
 ---
 # Cross-namespace NetworkPolicy: only the edge proxy pods in register can reach OPA
 apiVersion: networking.k8s.io/v1
@@ -89,8 +101,6 @@ spec:
         - { protocol: TCP, port: 9191 }
 ```
 
-**Why not implemented now**: OPA co-location in `register` namespace reduces latency (ext_authz on every request) and simplifies ArgoCD project scoping. Cilium enforces OPA's port inside the namespace (ADR-INFRA-018 §4), so a compromised application pod is dropped before it reaches OPA. See [ADR-INFRA-002-appendix](ADR-INFRA-002-appendix.md) for the full analysis.
-
 ---
 
 ## Code Smells
@@ -111,24 +121,21 @@ spec:
 # + PodDisruptionBudget with minAvailable: 1
 ```
 
-### ❌ Fail-Closed Component Without Namespace Isolation Plan
+### ❌ OPA in the Application's Namespace
 
 ```yaml
-# BAD: OPA in same namespace as application pods, no documented
-# rationale or planned migration path. If asked "why is OPA
-# co-located?", the answer should be traceable to a decision.
-metadata:
-  name: opa
-  namespace: register   # same as application pods
-# (no ADR documenting this choice)
+# BAD: whoever may deploy into register may rewrite OPA's Deployment or the
+# ConfigMap holding allow.rego.
+spec:
+  project: app
+  destination: { namespace: register }
 ```
 
 ```yaml
-# GOOD: co-location documented with explicit future migration plan
-metadata:
-  name: opa
-  namespace: register   # ADR-INFRA-002 §4: co-located for latency;
-                        # migration to opa-system planned
+# GOOD: OPA's Application is in the platform project and deploys into opa-system.
+spec:
+  project: platform
+  destination: { namespace: opa-system }
 ```
 
 ---
@@ -140,7 +147,9 @@ metadata:
 | `infra/helm/opa/values.yaml` | `replicaCount: 2` |
 | `infra/helm/opa/templates/pdb.yaml` | PDB with `minAvailable: 1` |
 | `infra/k8s/gateway/httproute-public.yaml`, `httproute-authenticated.yaml` | `extAuth.failOpen: false` with consequence comment |
-| `infra/helm/opa/values.yaml` (planned) | `namespace: opa-system` when §4 is implemented |
+| `infra/argocd/apps/opa.yaml` | `destination.namespace: opa-system`, project `platform` (§4) |
+| `infra/k8s/gateway/referencegrant.yaml` | The `ReferenceGrant` of §4 |
+| `infra/k8s/network-policy/opa-system.yaml` | Default-deny, DNS egress, and OPA's port admitted from the edge proxy pods (§4) |
 
 ---
 
@@ -151,4 +160,4 @@ metadata:
 - Security review finding H5 (OPA single replica)
 - ADR-INFRA-018 §2, §4 (the OPA call's place in the filter order, port rules inside the namespace)
 - [ADR-INFRA-010](ADR-INFRA-010.md) — SpiceDB infrastructure (also fail-closed, applies §1–§2 of this ADR)
-- [ADR-INFRA-002-appendix](ADR-INFRA-002-appendix.md) — OPA namespace isolation analysis
+- [ADR-INFRA-002-appendix](../archive/ADR-INFRA-002-appendix.md) — the earlier analysis of OPA's namespace, superseded by §4

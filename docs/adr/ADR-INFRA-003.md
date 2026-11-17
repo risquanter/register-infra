@@ -11,7 +11,7 @@
 - ArgoCD's built-in `default` AppProject allows any Application to deploy any resource kind to any namespace on any cluster — no blast-radius containment
 - A misconfigured Application path or namespace could deploy resources into `kube-system`, `envoy-gateway-system`, or overwrite other services
 - When ArgoCD SSO is added, AppProjects are the unit of RBAC — mapping OIDC groups to project roles requires projects to exist
-- Four distinct concerns exist: platform (namespaces, edge policy, network policy, RBAC), infrastructure (databases, identity), application (the register service), admission control (Kyverno operator — CRDs, webhooks, cluster RBAC)
+- Three distinct concerns exist: platform (namespaces, edge policy, network policy, RBAC, the authorization policy engine), infrastructure (databases, identity), application (the register service)
 
 ---
 
@@ -19,14 +19,15 @@
 
 ### 1. One AppProject Per Concern
 
-Four AppProjects replace `default`:
+Three AppProjects replace `default`:
 
 | Project | Apps | Allowed Namespaces | Cluster-Scoped Kinds |
 |---------|------|--------------------|---------------------|
-| `platform` | namespaces, edge-policy, opa | default, register, argocd, infra, kyverno | Namespace, ClusterPolicy, ClusterIssuer, GatewayClass |
-| `infra` | postgresql, keycloak, spicedb | infra | None |
+| `platform` | namespaces, edge-policy, opa | default, register, opa-system, argocd, infra | Namespace, ClusterIssuer, GatewayClass |
+| `infra` | postgresql, keycloak, spicedb, register-db | infra | None |
 | `app` | register, irmin, frontend | register | None |
-| `kyverno` | kyverno | kyverno | CRD, MutatingWebhookConfiguration, ValidatingWebhookConfiguration, ClusterRole, ClusterRoleBinding |
+
+OPA is in `platform` and runs in `opa-system`, so no project that deploys the application can change the authorization policy.
 
 ### 2. Explicit Resource Kind Whitelists
 
@@ -72,7 +73,6 @@ spec:
 | `infra/argocd/projects/platform.yaml` | Platform project definition |
 | `infra/argocd/projects/infra.yaml` | Infrastructure project definition |
 | `infra/argocd/projects/app.yaml` | Application project definition |
-| `infra/argocd/projects/kyverno.yaml` | Kyverno operator project — CRDs, webhooks, RBAC (ADR-INFRA-008) |
 | `infra/argocd/apps/*.yaml` | Each Application references its scoped project |
 
 ---
