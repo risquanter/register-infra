@@ -88,11 +88,11 @@ records the traps that live between them.
 
 ❌ NEVER adopt a new T1/T2 artifact on its release date.
 ✅ INSTEAD: minimum cooldown from public release date before adoption:
-- T1: 90 days new / 14 days patch / 30 days minor / 90 days major
+- T1: 30 days new / 14 days patch / 30 days minor / 30 days major + explicit review
 - T2: 30 days new / 7 days patch / 14 days minor / 30 days major
 - T3: 14 days new / 3 days patch / 7 days minor / 14 days major
 - T4: 7 days new / immediate patch
-- A new adoption counts from the first release of the minor line; the pinned patch must also have passed the patch period from its own release.
+- A new adoption, a minor update and a major update each count from the first release of the line moved to; the pinned patch must also have passed the patch period from its own release. A Helm chart's lines are its chart minor versions.
 - Exception only: CVE patch for a confirmed vulnerability in a deployed artifact — document CVE ID in commit.
 
 ❌ NEVER add a T1/T2 artifact without an approval record comment in the manifest:

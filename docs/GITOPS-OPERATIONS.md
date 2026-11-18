@@ -542,7 +542,7 @@ before starting a bootstrap guide; revisit as needed.
 | **Namespace** | A logical partition inside a cluster. Pods in different namespaces are isolated by default. |
 | **Deployment** | Declares "run N copies of this pod". Kubernetes ensures the actual count matches the declared count. |
 | **StatefulSet** | Like a Deployment, but for databases: pods get stable names and persistent storage. PostgreSQL uses this. |
-| **DaemonSet** | Runs one copy of a pod on every node. Used by Cilium and Istio's ztunnel. |
+| **DaemonSet** | Runs one copy of a pod on every node. Used by Cilium. |
 | **Service** | A stable DNS name + IP that routes traffic to pods. Pods come and go; Services provide a stable address. |
 | **Secret** | A Kubernetes resource for sensitive data (passwords, tokens). Optionally encrypted at rest with `--secrets-encryption` (enabled on Hetzner; not available in k3d). |
 | **ConfigMap** | Like a Secret, but for non-sensitive configuration. |
@@ -561,13 +561,12 @@ before starting a bootstrap guide; revisit as needed.
 | **eBPF** | Extended Berkeley Packet Filter — a Linux kernel technology Cilium uses for high-performance NetworkPolicy enforcement. |
 | **NetworkPolicy** | Firewall rules between pods. "Default deny" means all traffic is blocked unless explicitly allowed. |
 | **CiliumNetworkPolicy** | Cilium's own policy resource. Same purpose as a Kubernetes NetworkPolicy, with match options the built-in type lacks, including source CIDR blocks. |
-| **Service mesh** | Infrastructure layer managing service-to-service traffic. Provides mTLS, L7 policy, observability. Istio is our mesh. |
-| **mTLS** | Mutual TLS — both sides of a connection present certificates and encrypt traffic. Istio does this automatically. |
+| **Service mesh** | Infrastructure layer managing service-to-service traffic. Provides mTLS, L7 policy, observability. The cluster runs no mesh: Envoy Gateway enforces at the edge and Cilium between pods. |
+| **mTLS** | Mutual TLS — both sides of a connection present certificates, each checks the other's, and the traffic is encrypted. |
 | **cert-manager** | Kubernetes controller that issues and renews TLS certificates automatically, from a provider that speaks ACME (Automatic Certificate Management Environment, the protocol Let's Encrypt uses) or an internal issuer. Installed in the bootstrap platform layer; its `Certificate` and `ClusterIssuer` CRDs are installed with its chart. |
 | **L4 / L7** | Layer 4 and layer 7 of the network stack. Layer 4 is the TCP connection — addresses, ports, encryption. Layer 7 is the application message inside it — HTTP method, path, headers, JWT. |
 | **Ambient mode** | Istio's sidecar-less deployment model. Mesh traffic is carried by a per-node layer 4 proxy (ztunnel) and an optional per-namespace layer 7 proxy (waypoint), instead of a proxy container inside every pod. A namespace joins by carrying the label `istio.io/dataplane-mode: ambient`. |
 | **ztunnel** | Istio ambient mode's L4 proxy. DaemonSet on every node. Encrypts all traffic between enrolled pods. Transparent — no sidecar. |
-| **HBONE** | HTTP-Based Overlay Network Environment — the tunnel ztunnel uses in ambient mode. Every connection between enrolled pods becomes a mutually authenticated stream on TCP 15008, so NetworkPolicy sees port 15008 rather than the application's own port. |
 | **SNAT** | Source Network Address Translation — rewriting the source address of a packet. ztunnel SNATs kubelet health probes, so they arrive from `169.254.7.127` rather than from the node address. |
 | **Waypoint proxy** | Istio ambient mode's L7 proxy. Per-namespace Envoy instance for JWT validation and authorization policies. |
 | **PeerAuthentication** | Istio resource setting whether mTLS is required between pods. `STRICT` rejects every plaintext connection. |

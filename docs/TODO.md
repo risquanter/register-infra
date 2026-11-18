@@ -724,6 +724,20 @@ for hardening register-server against compromise in the first place.
 
 ## Open — Housekeeping
 
+- [ ] **Irmin chart moves to `3.11-p2`.** Only `3.11-p2` is in use. `infra/helm/irmin/values.yaml`
+  still sets `tag: "3.11-p1"` (with its comments), and `Chart.yaml` sets `appVersion: "3.11-p1"`.
+  register builds, tests and runs `local/irmin-prod:3.11-p2` (its `Dockerfile.irmin-prod`,
+  `IrminClient.scala`, the BATS suites), and its Dockerfiles no longer build `-p1`. The chart moves
+  before Irmin is next deployed to a cluster. What `-p2` changes over `-p1` is read from register's
+  `Dockerfile.irmin-builder` for the comment.
+- [ ] **Image Updater gets its own git write key, before the first GHCR image-repo point.**
+  `writeBackConfig.method: "git"` in `infra/argocd/apps/image-updater.yaml` makes Image Updater
+  commit with ArgoCD's repository credential, which `docs/tutorial-paths/gitops-rollout.md` §4
+  keeps read-only, so its pushes are refused. The fix is `method: "git:secret:git-creds"` with a
+  Secret `argocd/git-creds` holding a key with write access to this one repository, plus a
+  rotation note. Giving ArgoCD's own credential write access instead would let the repo-server,
+  which renders other vendors' charts, push to the branch the root Application deploys.
+
 - [x] **Bootstrap doc restructure** — **done.** As-built shape: two bootstrap tracks reach a
   shared **Platform Ready** cut-off, then hand off to shared docs. The platform install is
   mechanism-divergent (k3d CLI by hand vs Terraform Helm provider), so each track keeps its

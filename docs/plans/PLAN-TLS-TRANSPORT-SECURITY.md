@@ -133,7 +133,7 @@ cert-manager replaces the files in the `Secret` 30 days before expiry, and the k
 
 ### 4.6 The proxy in each SpiceDB pod
 
-Ruled on 2026-11-16, in the session that ruled PLAN-EGC's EGC-D-7. SpiceDB cannot check a client certificate, so a second container in each SpiceDB pod does. The container is Envoy. Its image is the one Envoy Gateway v1.8.6 runs for the edge proxy, `docker.io/envoyproxy/envoy:distroless-v1.38.8@sha256:7ddf5ed97b84056026bbe2cf6f74e717d690bb7062e5a8ddc1bdd0e2015872e2` (`DefaultEnvoyProxyImage` in `api/v1alpha1/shared_types.go` at `v1.8.6`), so no new external artifact enters.
+Ruled on 2026-11-16, in the session that ruled PLAN-EGC's EGC-D-7. SpiceDB cannot check a client certificate, so a second container in each SpiceDB pod does. The container is Envoy. Its image is the one Envoy Gateway v1.9.3 runs for the edge proxy, `docker.io/envoyproxy/envoy:distroless-v1.39.5@sha256:9d84a586119a27b50437dbb01eccd4722832741539b1ed53c8e9d6da6067a6e0` (`DefaultEnvoyProxyImage` in `api/v1alpha1/shared_types.go` at `v1.9.3`), so no new external artifact enters.
 
 What a request meets, in order:
 

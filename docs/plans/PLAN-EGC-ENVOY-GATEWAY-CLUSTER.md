@@ -1,6 +1,6 @@
 # PLAN-EGC — Envoy Gateway cluster: edge enforcement by Envoy Gateway, east-west control by Cilium
 
-**Status:** Approved 2026-11-17. Phases 0a and 0b done; phase 1 next. Ruled: EGC-D-1, EGC-D-2, EGC-D-3, EGC-D-4, EGC-D-7, EGC-D-8, EGC-D-9, EGC-D-10, EGC-D-11. Open: EGC-D-5, which can be ruled only after check V-2. Phase 0a's two approvals, the test disposition and the AppProject whitelist change, were given on 2026-11-17.
+**Status:** Approved 2026-11-17. Phases 0a and 0b done; phase 1 in progress. Ruled: EGC-D-1, EGC-D-2, EGC-D-3, EGC-D-4, EGC-D-7, EGC-D-8, EGC-D-9, EGC-D-10, EGC-D-11, EGC-D-12, EGC-D-13, EGC-D-14, EGC-D-15, EGC-D-16. Open: EGC-D-5, which can be ruled only after check V-2. Phase 0a's two approvals, the test disposition and the AppProject whitelist change, were given on 2026-11-17.
 **Written:** 2026-11-14
 **Replaces:** `docs/archive/plans/ARCHIVE-PLAN-EGC-ENVOY-GATEWAY-CLUSTER.md`. That document holds the options each ruled decision was chosen from. This plan states the rulings and does not repeat the options.
 **Order:** this plan is the first of three in this repository. `docs/plans/PLAN-TLS-TRANSPORT-SECURITY.md` follows it and `docs/plans/PLAN-KATA-RUNTIME.md` follows that.
@@ -63,8 +63,8 @@ Three facts about Envoy Gateway shape the resources below.
 - **One `SecurityPolicy` per route.** When two policies target the same route, Envoy Gateway accepts the older one and marks the other `Conflicted`. Each route therefore carries one policy holding every setting for it. Check V-12.
 - **Header removal runs before the route is chosen.** Today the three identity headers are removed before any filter runs. A `RequestHeaderModifier` on a route is not known to run that early, so the removal is a `ClientTrafficPolicy` on the Gateway, whose `earlyRequestHeaders` setting acts before routing. Check V-10.
 - **The external-authorization filter is moved behind the token filter.** Envoy Gateway's default order runs external authorization before JWT validation. OPA would then receive no `x-user-roles` header and deny. An `EnvoyProxy` resource places it after the authorization filter. Check V-11.
-- **A route rule chooses the backend by path and by header (EGC-D-9).** At tag `v1.8.6`, `internal/gatewayapi/route.go` translates a header match of type `RegularExpression` into Envoy's `safe_regex`, which must match the whole header value. A browser sends `Accept: text/html,application/xhtml+xml,…`, so the expression is `(?i).*text/html.*`, the rule the frontend image's nginx applies. `internal/gatewayapi/sort.go` orders rules on the same path by the number of header matches, so the `/w/` rule with the header is tried before the `/w/` rule without it.
-- **The default access log writes the path.** `internal/xds/translator/accesslog.go` at `v1.8.6` logs `"x-envoy-origin-path": "%REQ(X-ENVOY-ORIGINAL-PATH?:PATH)%"`. A `/w/{key}` path holds the workspace key, a credential under register's ADR-021. The `EnvoyProxy` sets a format of the same fields without it. Check V-19.
+- **A route rule chooses the backend by path and by header (EGC-D-9).** At tag `v1.9.3`, `internal/gatewayapi/route.go` translates a header match of type `RegularExpression` into Envoy's `safe_regex`, which must match the whole header value. A browser sends `Accept: text/html,application/xhtml+xml,…`, so the expression is `(?i).*text/html.*`, the rule the frontend image's nginx applies. `internal/gatewayapi/sort.go` orders rules on the same path by the number of header matches, so the `/w/` rule with the header is tried before the `/w/` rule without it.
+- **The default access log writes the path.** `internal/xds/translator/accesslog.go` at `v1.9.3` logs `"x-envoy-origin-path": "%REQ(X-ENVOY-ORIGINAL-PATH?:PATH)%"`. A `/w/{key}` path holds the workspace key, a credential under register's ADR-021. The `EnvoyProxy` sets a format of the same fields without it. Check V-19.
 
 ```yaml
 # infra/k8s/gateway/gatewayclass.yaml  (new)
@@ -188,7 +188,7 @@ spec:
               file: { path: /dev/stdout }
 ```
 
-The `telemetry.accessLog` fields are those of `api/v1alpha1/envoyproxy_accesslogging_types.go` at `v1.8.6`: `settings[].format` with `type: JSON` and a `json` map, and `sinks[]` of `type: File` with `file.path`. The field list is the default map of `accesslog.go` with its one path entry removed.
+The `telemetry.accessLog` fields are those of `api/v1alpha1/envoyproxy_accesslogging_types.go` at `v1.9.3`: `settings[].format` with `type: JSON` and a `json` map, and `sinks[]` of `type: File` with `file.path`. The field list is the default map of `accesslog.go` with its one path entry removed.
 
 If the pinned version does not accept an `EnvoyProxy` referenced from a Gateway, the same resource is referenced from the `GatewayClass` and lives in `envoy-gateway-system`.
 
@@ -357,7 +357,7 @@ spec:
     - { group: "", kind: Service, name: opa }
 ```
 
-The grant is required by `internal/gatewayapi/validate.go` at `v1.8.6`, which refuses a backend in another namespace with "backend ref to %s %s/%s not permitted by any ReferenceGrant". The controller resolves the Service only because `opa-system` is in its watch list (§3.5). `internal/provider/kubernetes/kubernetes.go` caches Services, EndpointSlices and ConfigMaps for the watched namespaces and its own. The version `v1beta1` is not read from the CRDs Envoy Gateway v1.8.6 installs. Check V-18 reads the version they serve, and the manifest takes that one.
+The grant is required by `internal/gatewayapi/validate.go` at `v1.9.3`, which refuses a backend in another namespace with "Backend ref to %s %s/%s not permitted by any ReferenceGrant.". The controller resolves the Service only because `opa-system` is in its watch list (§3.5). `internal/provider/kubernetes/kubernetes.go` caches Services, EndpointSlices and ConfigMaps for the watched namespaces and its own. The version `v1beta1` is not read from the CRDs Envoy Gateway v1.9.3 installs. Check V-18 reads the version they serve, and the manifest takes that one.
 
 The admin route keeps `frontend:8080` as its backend. Its policy refuses every request, so the backend is never reached.
 
@@ -379,47 +379,28 @@ resource "helm_release" "cilium" {
   version    = var.cilium_version
   namespace  = "kube-system"
 
-  # No second CNI plugin remains once Istio's CNI agent is gone.
-  set {
-    name  = "cni.exclusive"
-    value = "true"
-  }
-  # Node-to-node encryption (ADR-INFRA-018 §5).
-  set {
-    name  = "encryption.enabled"
-    value = "true"
-  }
-  set {
-    name  = "encryption.type"
-    value = "wireguard"
-  }
-  # Cilium replaces kube-proxy (ADR-INFRA-018 §5).
-  set {
-    name  = "kubeProxyReplacement"
-    value = "true"
-  }
-  # Without kube-proxy, Cilium reaches the API server directly rather than
-  # through the kubernetes ClusterIP.
-  set {
-    name  = "k8sServiceHost"
-    value = var.k8s_api_host
-  }
-  set {
-    name  = "k8sServicePort"
-    value = "6443" # the k3s API server port
-  }
-  set {
-    name  = "bpf.masquerade"
-    value = "true"
-  }
-  set {
-    name  = "operator.replicas"
-    value = "1" # single-node — one replica sufficient
-  }
+  set = [
+    # Cilium is the only CNI plugin on the node.
+    { name = "cni.exclusive", value = "true" },
+    # Node-to-node encryption (ADR-INFRA-018 §5).
+    { name = "encryption.enabled", value = "true" },
+    { name = "encryption.type", value = "wireguard" },
+    # Cilium replaces kube-proxy (ADR-INFRA-018 §5).
+    { name = "kubeProxyReplacement", value = "true" },
+    # Pods use per-packet Service translation. Connect-time translation does not
+    # reach pods in a k3d node, and Kata Containers pods need the same setting.
+    { name = "socketLB.hostNamespaceOnly", value = "true" },
+    # Without kube-proxy, Cilium reaches the API server directly rather than
+    # through the kubernetes ClusterIP.
+    { name = "k8sServiceHost", value = var.k8s_api_host },
+    { name = "k8sServicePort", value = "6443" }, # the k3s API server port
+    { name = "bpf.masquerade", value = "true" },
+    { name = "operator.replicas", value = "1" }, # single-node — one replica sufficient
+  ]
 }
 ```
 
-The `repository`, `chart`, `version` and `namespace` arguments are the ones the resource carries today. Only the `set` blocks change. The two comment lines above the resource, which explain `cni.exclusive = false` by Istio's CNI plugin, are deleted; the comment inside the block replaces them.
+The block is in the form of Helm provider 3.x, where `set` is a list of objects (§3.13). The `repository`, `chart` and `namespace` arguments are the ones the resource carries today. `var.cilium_version` becomes `1.20.4` (§3.13). The value keys are those of `install/kubernetes/cilium/values.yaml` at `v1.20.4`: `cni.exclusive`, `encryption.type`, `kubeProxyReplacement`, `socketLB.hostNamespaceOnly`, `k8sServiceHost`, `k8sServicePort`, `bpf.masquerade` and `operator.replicas`. The two comment lines above the resource, which explain `cni.exclusive = false` by Istio's CNI plugin, are deleted; the comment inside the block replaces them.
 
 `var.k8s_api_host` is new in `infra/terraform/modules/platform/variables.tf`:
 
@@ -711,12 +692,65 @@ resource "helm_release" "envoy_gateway" {
 }
 ```
 
-The keys are those of the Gateway Namespace Mode task in the vendor's 1.8 documentation (§10). A list goes through `values` rather than `set`, because a `set` value is a single string.
+The keys are those of the Gateway Namespace Mode task in the vendor's 1.8 documentation (§10).
+
+The chart writes a Role and a RoleBinding into each watched namespace (`templates/namespaced-infra-manager-rbac.yaml` and `templates/envoy-gateway-rbac.yaml` at `v1.9.3`, each a `range` over `watch.namespaces`). The namespaces chart creates `register` and `opa-system`, and ArgoCD syncs it only after the platform is installed, so the second apply on 2026-11-17 failed with `namespaces "register" not found`. The module therefore creates the watched namespaces bare before the release, as Terraform's Helm releases already create `argocd` and `envoy-gateway-system`. The namespaces chart adds the labels and LimitRanges of all four when ArgoCD syncs it. The release above reads `namespaces = local.watched_namespaces` and adds `null_resource.watched_namespaces` to its `depends_on`:
+
+```hcl
+locals {
+  # The namespaces Envoy Gateway watches (ADR-INFRA-018 §3, ADR-INFRA-002 §4).
+  # Each one has an entry in infra/helm/namespaces/values.yaml. ArgoCD applies
+  # that file, and only terraform apply changes this list.
+  watched_namespaces = ["register", "opa-system"]
+}
+
+# Envoy Gateway's chart writes a Role and a RoleBinding into each namespace it
+# watches, so those namespaces exist before the chart installs. The namespaces
+# chart, which ArgoCD syncs later, adds their Pod Security labels and
+# LimitRanges, as it does for argocd and envoy-gateway-system. The step runs
+# again on a new cluster, and it creates only a namespace that is missing, so a
+# namespace that exists keeps its labels.
+resource "null_resource" "watched_namespaces" {
+  triggers = {
+    cluster_id = var.cluster_id
+    namespaces = join(" ", local.watched_namespaces)
+  }
+
+  provisioner "local-exec" {
+    environment = { KUBECONFIG = var.kubeconfig_path }
+    command     = "for ns in ${self.triggers.namespaces}; do kubectl get namespace \"$ns\" >/dev/null 2>&1 || kubectl create namespace \"$ns\" || exit 1; done"
+  }
+}
+```
+
+The module gains `variable "kubeconfig_path"` (string, no default) and `variable "cluster_id"` (string, no default, described as "Identifier of the env root's cluster resource. A new cluster creates the namespaces Envoy Gateway watches again."). It requires `hashicorp/null = "= 3.3.2"` in its `versions.tf`. Both env roots pass `kubeconfig_path = local.kubeconfig_path`. The local root passes `cluster_id = null_resource.cluster.id`, and the Hetzner root passes `cluster_id = hcloud_server.node.id` (EGC-D-16). A list goes through `values` rather than `set`, because a `set` value is a single string.
+
+The release above also pins its controller image by digest and refuses a chart version other than the one the digest was read for (EGC-D-14). Inside `helm_release "envoy_gateway"`, before `values`, and as the first key of its `yamlencode`:
+
+```hcl
+  lifecycle {
+    precondition {
+      condition     = var.envoy_gateway_version == local.image_pins.envoy_gateway.chart
+      error_message = "local.image_pins.envoy_gateway holds the image digest for chart ${local.image_pins.envoy_gateway.chart}; update it with the chart version."
+    }
+  }
+
+    deployment = {
+      envoyGateway = {
+        image = {
+          repository = "docker.io/envoyproxy/gateway"
+          tag        = local.image_pins.envoy_gateway.image
+        }
+      }
+    }
+```
+
+The chart's `eg.image` helper at `v1.9.3` (`templates/_helpers.tpl`) prints `"%s:%s"` of `deployment.envoyGateway.image.repository` and `.tag`, so the tag `v1.9.3@sha256:…` gives a reference pulled by its digest.
 
 In the same file:
 
 - `helm_release "cert_manager"` changes `depends_on = [helm_release.istiod]` to `depends_on = [helm_release.envoy_gateway]`.
-- The header comment's order line becomes `# enforced by the depends_on chain: Cilium → Envoy Gateway → cert-manager →` / `# ArgoCD → Image Updater.`, and its rationale line drops "why the ambient order, the ArgoCD mesh-enrollment step".
+- The header comment's order line becomes `# enforced by the depends_on chain: Cilium → Envoy Gateway → cert-manager →` / `# ArgoCD → Image Updater.`, and its rationale lines, which pointed at `docs/GITOPS-OPERATIONS.md`, become `# Cilium is the CNI in place of flannel, and it replaces kube-proxy as the` / `# service datapath (ADR-INFRA-018 §5).`, because a code comment cites no document other than an ADR.
 - The comment above `helm_release "argocd"` loses its `server.insecure` mesh sentence and its "IMPORTANT: helm install creates the argocd namespace WITHOUT the Istio ambient label" block. It keeps the first paragraph and states: `# server.insecure = true: ArgoCD's own TLS listener is disabled. Access from the` / `# operator is via kubectl port-forward, which uses the API server's own TLS.`
 
 In `infra/terraform/modules/platform/variables.tf` the variable `istio_version` is deleted and two are added: `k8s_api_host` (§3.3) and
@@ -734,7 +768,7 @@ In `infra/terraform/envs/local/variables.tf` and `infra/terraform/envs/hetzner/v
 variable "envoy_gateway_version" {
   description = "Envoy Gateway Helm chart version."
   type        = string
-  default     = "v1.8.6"
+  default     = "v1.9.3"
 }
 ```
 
@@ -745,28 +779,21 @@ In `infra/terraform/envs/local/main.tf` and `infra/terraform/envs/hetzner/main.t
   k8s_api_host                 = "127.0.0.1"
 ```
 
-`infra/terraform/modules/platform/versions.tf` keeps its content. Its header comment names the stack as "(Cilium, Envoy Gateway, cert-manager, ArgoCD, ArgoCD Image Updater)".
+`infra/terraform/modules/platform/versions.tf` pins the Helm provider of §3.13. Its header comment names the stack as "(Cilium, Envoy Gateway, cert-manager, ArgoCD, ArgoCD Image Updater)".
 
 The `istioctl` entry leaves `mise.toml`: the comment block that begins `# istioctl — T4 (dev machine).` and the line `"aqua:istio/istio/istioctl" = "1.25.0"`. In `mise.lock` the table `[[tools."aqua:istio/istio/istioctl"]]` and its seven `platforms.*` subtables are deleted. No new command-line tool is needed, because ArgoCD applies every Envoy Gateway resource from `infra/k8s/`.
 
-**Version.** The chart installs CRDs and ClusterRoles, so it is tier T1 under ADR-INFRA-012 §1. §4 of that record sets 90 days for a new adoption and 14 days for a patch. §4 counts the 90 days from the first release of the minor line and the 14 days from the patch's own release.
-
-| Line | First release | Latest patch | Review state |
-|---|---|---|---|
-| 1.8 | 2026-05-12 | 1.8.6, 2026-10-26 | reviewed 2026-11-09, both rules met |
-| 1.9 | 2026-08-14 | 1.9.3, 2026-10-26 | meets both rules from 2026-11-12, not reviewed |
-
-Pin: **`v1.8.6`**, the reviewed version. Moving to 1.9 later is a minor update under the 30-day rule. The approval record for `variables.tf`:
+**Version.** The chart installs CRDs and ClusterRoles, so it is tier T1 under ADR-INFRA-012 §1. The pin is **`v1.9.3`** (EGC-D-12, §3.13). Line 1.9 was first released on 2026-08-15 and v1.9.3 on 2026-10-26. The approval record for both `variables.tf` files:
 
 ```
 # Vendor: Envoy proxy / CNCF — https://github.com/envoyproxy/gateway
 # Security disclosure: SECURITY.md — envoy-gateway-security@googlegroups.com
-# Pinned: v1.8.6 (chart oci://docker.io/envoyproxy/gateway-helm)
-# Cooldown elapsed: line 1.8 released 2026-05-12 (≥ 90 days, T1 new adoption); patch 1.8.6 released 2026-10-26 (≥ 14 days, T1 patch)
-# Approved: ADR-INFRA-012. Reviewed: 2026-11-09
+# Pinned: v1.9.3 (chart oci://docker.io/envoyproxy/gateway-helm)
+# Cooldown elapsed: line 1.9 released 2026-08-15 (≥ 30 days, T1 minor); patch 1.9.3 released 2026-10-26 (≥ 14 days, T1 patch)
+# Approved: ADR-INFRA-012. Reviewed: 2026-11-17
 ```
 
-The supply-chain review of 2026-11-09 is in the archived plan's §3.5. Its one open point is check V-9 here: whether the Envoy image of 1.8.6 trusts the compromised eMudhra intermediate certificate authorities that the 1.9.3 release notes warn about.
+The first apply on 2026-11-17 showed why v1.8.6 cannot run here. Its chart installs Gateway API v1.5.1, whose `tlsroutes.gateway.networking.k8s.io` CRD carries the validation rule `self.all(h, !isIP(h))`, and the API server of k3s v1.30.0 refused it with "undeclared reference to 'isIP'". The vendor's compatibility matrix lists v1.32 to v1.35 for line 1.8, whose end of life was 2026-11-08. Check V-9 stays: whether the Envoy image the chart deploys trusts the compromised eMudhra intermediate certificate authorities.
 
 The namespaces chart drops mesh enrollment:
 
@@ -791,6 +818,8 @@ The namespaces chart drops mesh enrollment:
   # opa-system — OPA, which answers the edge proxy's external-authorization
   # call. Apart from the application so that what deploys the application
   # cannot change the policy (ADR-INFRA-002 §4).
+  # Envoy Gateway watches this namespace: local.watched_namespaces in
+  # infra/terraform/modules/platform/main.tf names it, and Terraform applies that list.
   - name: opa-system
     podSecurity:
       enforce: restricted
@@ -803,6 +832,19 @@ The namespaces chart drops mesh enrollment:
       defaultRequestMemory: 128Mi
 ```
 
+- The `register` entry's comment gains the same two lines that name the watch list in `infra/terraform/modules/platform/main.tf`, because the watch list and the namespaces chart are written in two files and applied by two tools.
+- `infra/helm/namespaces/values.yaml` gains an entry for the namespace Helm creates for cert-manager, after `envoy-gateway-system`. The cert-manager pods running on 2026-11-17 meet `restricted`: non-root, `RuntimeDefault` seccomp, all capabilities dropped, no privilege escalation.
+
+```yaml
+  # cert-manager — the certificate controller. Helm creates the namespace at
+  # install; this entry adds the Pod Security labels, and ArgoCD then keeps them.
+  - name: cert-manager
+    podSecurity:
+      enforce: restricted
+      audit: restricted
+      warn: restricted
+```
+
 - `infra/helm/namespaces/Chart.yaml` changes its description to `Declares cluster namespaces with Pod Security admission labels. Managed by ArgoCD — do not apply manually.`
 - `infra/helm/namespaces/values-infra-no-mesh.yaml` is deleted. It opted `infra` out of the mesh.
 - `infra/helm/namespaces/values.yaml` loses the `kyverno` entry and its comment block, from `# kyverno — admission controller namespace.` to the end of that entry (EGC-D-7).
@@ -811,7 +853,7 @@ The namespaces chart drops mesh enrollment:
 
 By default Envoy Gateway runs the proxy Deployment for every Gateway in its controller's namespace. Gateway Namespace Mode (`config.envoyGateway.provider.kubernetes.deploy.type: GatewayNamespace`) runs it in the Gateway's own namespace. The mode exists on the 1.8 line. With an explicit list of watched namespaces the controller gets a namespace-scoped Role in each one. EGC-D-1 rules this mode, and the list is `[register, opa-system]`: `register` for the Gateway and its proxy, `opa-system` for the OPA Service (EGC-D-10).
 
-The proxy pod meets the `restricted` Pod Security level that `register` enforces. In the source at tag `v1.8.6`, `internal/infrastructure/kubernetes/proxy/resource.go` builds the security context of the `envoy` container and of the `shutdown-manager` container from `resource.DefaultSecurityContext()`. That function in `internal/infrastructure/kubernetes/resource/resource.go` sets `AllowPrivilegeEscalation: false`, drops all capabilities, sets `RunAsNonRoot: true` and `SeccompProfile.Type: RuntimeDefault`. Both containers also run as user and group 65532. A user-supplied container security context is merged over these defaults and never replaces them. The pod-level security context comes from the `EnvoyProxy`'s `provider.kubernetes.envoyDeployment.pod.securityContext` (`resource_provider.go`, `SecurityContext: deploymentConfig.Pod.SecurityContext`). §3.2 sets the seccomp profile there as well, so the requirement is stated in this repository and not only in the controller's defaults. Check V-5 confirms it on the running pod.
+The proxy pod meets the `restricted` Pod Security level that `register` enforces. In the source at tag `v1.9.3`, `internal/infrastructure/kubernetes/proxy/resource.go` builds the security context of the `envoy` container and of the `shutdown-manager` container from `resource.DefaultSecurityContext()`. That function in `internal/infrastructure/kubernetes/resource/resource.go` sets `AllowPrivilegeEscalation: false`, drops all capabilities, sets `RunAsNonRoot: true` and `SeccompProfile.Type: RuntimeDefault`. Both containers also run as user and group 65532. A user-supplied container security context is merged over these defaults and never replaces them. The pod-level security context comes from the `EnvoyProxy`'s `provider.kubernetes.envoyDeployment.pod.securityContext` (`resource_provider.go`, `SecurityContext: deploymentConfig.Pod.SecurityContext`). §3.2 sets the seccomp profile there as well, so the requirement is stated in this repository and not only in the controller's defaults. Check V-5 confirms it on the running pod.
 
 ### 3.7 ArgoCD objects
 
@@ -1853,7 +1895,25 @@ If V-4 fails, the `fromEntities: [host]` rule that §3.3 then adds carries the m
 
 #### `tests/bats/pod-security.bats`
 
-Kept unchanged: every test, except that 3.1 reads OPA's pod with `kubectl -n opa-system` (EGC-D-10). Groups 2 and 4 already select every pod in `register`, so they cover the proxy pod. One group is added, checking V-5:
+Kept unchanged: every test, except that 3.1 reads OPA's pod with `kubectl -n opa-system` (EGC-D-10). Groups 2 and 4 already select every pod in `register`, so they cover the proxy pod. Group 5 gains two tests after 5.2 (EGC-D-15). The platform module creates `register` and `opa-system` without labels, so these fail rather than skip when the namespaces chart has not labelled them:
+
+```bash
+# The platform module creates register and opa-system without labels, and the
+# namespaces chart labels them, so these two fail rather than skip.
+@test "5.3 register, opa-system and envoy-gateway-system enforce the restricted Pod Security level" {
+    local ns level
+    for ns in register opa-system envoy-gateway-system; do
+        level=$(kubectl get namespace "$ns" -o jsonpath='{.metadata.labels.pod-security\.kubernetes\.io/enforce}')
+        [ "$level" = "restricted" ] || { echo "$ns enforces '${level}'" >&2; false; }
+    done
+}
+
+@test "5.4 LimitRange exists in opa-system namespace" {
+    kubectl -n opa-system get limitrange default-limits -o name
+}
+```
+
+One group is added, checking V-5:
 
 ```bash
 # ══════════════════════════════════════════════════════════════════════════════
@@ -2035,12 +2095,15 @@ cilium_dbg() {
 }
 
 @test "1.3 no Istio control plane or data plane remains" {
-    ! kubectl get namespace istio-system >/dev/null 2>&1
-    [ -z "$(kubectl get crd -o name 2>/dev/null | grep '\.istio\.io$')" ]
+    run kubectl get namespace istio-system
+    [[ "$output" == *'"istio-system" not found'* ]]
+    crds="$(kubectl get crd -o name)"
+    [ -z "$(grep '\.istio\.io$' <<<"$crds")" ]
 }
 
 @test "1.4 no namespace carries the ambient enrollment label" {
-    [ -z "$(kubectl get ns -l istio.io/dataplane-mode -o name 2>/dev/null)" ]
+    enrolled="$(kubectl get ns -l istio.io/dataplane-mode -o name)"
+    [ -z "$enrolled" ]
 }
 ```
 
@@ -2090,6 +2153,64 @@ Comments in the charts, each rewritten to state what holds without the mesh:
 | `infra/k8s/network-policy/register.yaml` | the file's comments on the tunnel, the waypoint and ztunnel | rewritten with each rule they describe. The kept rules' comments state the port they enforce. |
 
 `README.md`, `docs/WORKING-INSTRUCTIONS.md` and `docs/tutorial-paths/overlay-ghcr.md` are rewritten in phase 6 with the rest of the documentation set.
+
+**BATS runner.** `tests/bats/run-suites.sh` (new) runs the named suites against the local cluster, so each phase runs the suites it names without the static phases of `tests/run-regression.sh`. It checks the API server and the disk-pressure taint first, because either one fails every suite for a reason that is not the suite's:
+
+```bash
+#!/usr/bin/env bash
+# Runs the named BATS suites against the local k3d cluster.
+#
+#   tests/bats/run-suites.sh encryption               tests/bats/encryption.bats only
+#   tests/bats/run-suites.sh encryption edge-routing  those two, in that order
+#   tests/bats/run-suites.sh all                      every suite in tests/bats/
+#
+# A suite is named by its file name without .bats. KUBECONFIG defaults to the
+# kubeconfig the local Terraform apply writes. Before any suite starts, the
+# script checks that the API server answers and that no node carries the
+# disk-pressure taint, because either one fails every suite for a reason that
+# is not the suite's. It stops at the first failing suite.
+set -euo pipefail
+
+cd "$(dirname "$0")/../.."
+
+export KUBECONFIG="${KUBECONFIG:-infra/terraform/envs/local/kubeconfig.yaml}"
+
+suites=()
+for arg in "$@"; do
+  case "$arg" in
+    all) suites+=(tests/bats/*.bats) ;;
+    *)
+      if [ ! -f "tests/bats/$arg.bats" ]; then
+        echo "unknown suite: $arg (a file name in tests/bats/ without .bats, or all)" >&2
+        exit 2
+      fi
+      suites+=("tests/bats/$arg.bats") ;;
+  esac
+done
+if [ "${#suites[@]}" -eq 0 ]; then
+  echo "name at least one suite, or all" >&2
+  exit 2
+fi
+
+echo "==> checking the cluster at $KUBECONFIG"
+if ! kubectl version --request-timeout=5s >/dev/null; then
+  echo "the API server does not answer; is the cluster up?" >&2
+  exit 2
+fi
+pressured="$(kubectl get nodes -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.taints[*].key}{"\n"}{end}' | grep node.kubernetes.io/disk-pressure || true)"
+if [ -n "$pressured" ]; then
+  echo "a node carries node.kubernetes.io/disk-pressure: $pressured" >&2
+  echo "free disk space first: docs/DISK-SPACE.md" >&2
+  exit 2
+fi
+
+for suite in "${suites[@]}"; do
+  echo "==> running $suite"
+  bats "$suite"
+done
+```
+
+`infra-dev`'s "Bats" section gains `tests/bats/run-suites.sh <suite…|all>` as the way to run suites against the local cluster.
 
 ### 3.11 Recorded, not built: one Irmin store per register instance
 
@@ -2332,6 +2453,344 @@ stringData:
 
 **Expiry.** The cluster keeps register's defaults, a lifetime of 72 hours and an idle timeout of 1 hour, because nothing in this plan calls for others. Register's Compose persistence file raises both to 120 hours for development. Setting `REGISTER_WORKSPACE_TTL` and `REGISTER_WORKSPACE_IDLE_TIMEOUT` in the values file changes that, and the call is reversible.
 
+### 3.13 Platform versions (EGC-D-12)
+
+Every platform component moves to the newest version that clears ADR-INFRA-012 §4 on 2026-11-17. §4 caps every period at 30 days and counts an update from the first release of the line moved to, with the pinned patch past the patch period from its own release. For T1 on 2026-11-17 that means a line first released on or before 2026-10-18 and a patch released on or before 2026-11-03. Every date below is the vendor's GitHub release date, read with `gh api repos/<owner>/<repo>/releases`.
+
+| Component | Tier | From | To | Line first released | Pinned release | Newer, and why not |
+|---|---|---|---|---|---|---|
+| k3s (`k3d_image`, `k3s_version`) | T1 | v1.30.0+k3s1 | v1.36.6+k3s1 | 2026-05-06 | 2026-11-03 | 1.37 is outside every range below |
+| Cilium chart | T1 | 1.17.0 | 1.20.4 | 2026-07-29 | 2026-10-23 | 1.20.5, released 2026-11-17 |
+| Envoy Gateway chart | T1 | v1.8.6 | v1.9.3 | 2026-08-15 | 2026-10-26 | 1.10.0, released 2026-11-06; 1.9.4, released 2026-11-17 |
+| cert-manager chart | T1 | 1.17.0 | v1.21.3 | 2026-07-08 | 2026-10-23 | none released |
+| argo-cd chart (ArgoCD v3.5.5) | T1, major | 7.8.0 | 10.10.5 | major 10: 2026-06-26; 10.10: 2026-10-07 | 2026-10-15 | the 10.11 line, first released 2026-10-23 |
+| argocd-image-updater chart (v1.3.1) | T1, major | 0.11.0 | 1.3.2 | major 1: 2025-11-11; 1.3: 2026-09-02 | 2026-10-12 | the 1.4 line, first released 2026-10-30 |
+| Terraform Helm provider | T1, major | 2.17.0 | 3.3.0 | major 3: 2025-06-18; 3.3: 2026-09-02 | 2026-09-02 | none released |
+| Terraform hcloud provider | T1 | 1.63.0 | 1.70.2 | 2026-10-05 | 2026-10-26 | none released |
+| Terraform null provider | T4 | 3.3.0 | 3.3.2 | 2026-05-13 | 2026-09-10 | none released |
+| Terraform cloudinit provider | T4 | 2.4.0 | 2.4.1 | 2026-05-13 | 2026-09-11 | none released |
+| kubectl (`mise.toml`) | T4 | 1.31.0 | 1.36.6 | — | 2026-10-28 | 1.37 is outside the k3s minor ± 1 |
+| argocd CLI (`mise.toml`) | T4 | 2.14.1 | 3.5.5 | — | 2026-10-12 | held to the server version the chart installs |
+
+The Kubernetes ceiling is 1.36. Each of these lists 1.33 to 1.36 and no later version:
+- the Envoy Gateway matrix, row v1.9: "v1.33, v1.34, v1.35, v1.36";
+- `Documentation/network/kubernetes/compatibility.rst` at Cilium `v1.20.4`: "1.33, 1.34, 1.35, 1.36";
+- the cert-manager releases page, row 1.21: "1.33 → 1.36".
+
+The argo-cd chart at 10.10.5 declares `kubeVersion: ">=1.25.0-0"`.
+
+**k3s.** `infra/terraform/envs/local/variables.tf`:
+
+```hcl
+# Vendor: K3s project / CNCF — https://github.com/k3s-io/k3s
+# Security disclosure: https://github.com/k3s-io/k3s/security/policy
+# Pinned: rancher/k3s:v1.36.6-k3s1, multi-architecture index digest
+# Cooldown elapsed: line 1.36 released 2026-05-06 (≥ 30 days, T1 minor); patch v1.36.6+k3s1 released 2026-11-03 (≥ 14 days, T1 patch)
+# Approved: ADR-INFRA-012. Reviewed: 2026-11-17
+variable "k3d_image" {
+  description = "k3s image k3d runs, pinned to match the Hetzner k3s version. Note the tag form: k3s '+' becomes '-' here (v1.36.6+k3s1 → rancher/k3s:v1.36.6-k3s1)."
+  type        = string
+  default     = "rancher/k3s:v1.36.6-k3s1@sha256:88d3fac10eb4a429d3c5275f4868fe4b13620f6bbca5bdb5dca0627ac76ae2a0"
+}
+```
+
+The digest is the tag's multi-architecture index digest from Docker Hub (`hub.docker.com/v2/repositories/rancher/k3s/tags/v1.36.6-k3s1`, field `digest`), published 2026-11-03. The `tag@digest` form is pinned by its digest under ADR-INFRA-012 §3, and the tag is documentation. Whether `k3d cluster create --image` accepts that form is unverified, and the first apply settles it.
+
+`infra/terraform/envs/hetzner/variables.tf` sets `default = "v1.36.6+k3s1"` on `k3s_version`, with the same approval record and `Pinned: v1.36.6+k3s1 (installed by INSTALL_K3S_VERSION)`.
+
+The installer script is pinned too (ADR-INFRA-012 §3). `infra/terraform/envs/hetzner/cloud-init.yaml` no longer pipes `https://get.k3s.io` into `sh`. It fetches `install.sh` from the k3s repository at the `k3s_version` tag, checks its SHA-256 and stops on any error:
+
+```yaml
+  # Install k3s. /etc/rancher/k3s/config.yaml is read automatically.
+  # The version and the installer's SHA-256 are injected by Terraform
+  # templatefile(). The installer is install.sh from the k3s repository at the
+  # pinned release tag, checked against its SHA-256 before it runs
+  # (ADR-INFRA-012 §3).
+  - |
+    set -eu
+    curl -sfL "https://raw.githubusercontent.com/k3s-io/k3s/${k3s_version}/install.sh" -o /root/k3s-install.sh
+    echo "${k3s_install_sha256}  /root/k3s-install.sh" | sha256sum -c -
+    INSTALL_K3S_VERSION="${k3s_version}" sh /root/k3s-install.sh
+```
+
+`infra/terraform/envs/hetzner/main.tf` passes `k3s_install_sha256 = var.k3s_install_sha256` to `templatefile()`, and `variables.tf` declares it after `k3s_version`:
+
+```hcl
+variable "k3s_install_sha256" {
+  description = "SHA-256 of install.sh in the k3s repository at the k3s_version tag. Changes with k3s_version: curl -sfL https://raw.githubusercontent.com/k3s-io/k3s/<k3s_version>/install.sh | sha256sum"
+  type        = string
+  default     = "46177d4c99440b4c0311b67233823a8e8a2fc09693f6c89af1a7161e152fbfad"
+}
+```
+
+The hash was computed on 2026-11-17 with the command in the description, for `v1.36.6+k3s1`.
+
+**Chart versions.** In `infra/terraform/modules/platform/variables.tf` and in both env roots' `variables.tf` the defaults become `cilium_version = "1.20.4"`, `cert_manager_version = "v1.21.3"`, `argocd_version = "10.10.5"` and `argocd_image_updater_version = "1.3.2"`. Their approval records are the rows of ADR-INFRA-012 §7.
+
+**Providers.** In `infra/terraform/envs/local/versions.tf`:
+
+```hcl
+    # Installs the platform Helm charts into the cluster — holds the kubeconfig
+    # and applies CRDs/RBAC cluster-wide (ADR-INFRA-012 Tier-1).
+    # Vendor: HashiCorp — https://github.com/hashicorp/terraform-provider-helm
+    # Security disclosure: https://github.com/hashicorp/terraform-provider-helm/security/policy
+    # Cooldown (T1, major + explicit review): major 3 released 2025-06-18, 3.3.0 released 2026-09-02 → adopted 2026-11-17 (76 days)
+    # Approved: ADR-INFRA-012. Reviewed: 2026-11-17
+    helm = {
+      source  = "hashicorp/helm"
+      version = "= 3.3.0"
+    }
+    # Backs the k3d cluster/registry lifecycle (create + destroy provisioners).
+    # The provisioner scripts are authored in this repo; the provider itself is a
+    # trivial utility (ADR-INFRA-012 Tier-4).
+    # Vendor: HashiCorp — https://github.com/hashicorp/terraform-provider-null
+    # Security disclosure: https://github.com/hashicorp/terraform-provider-null/security/policy
+    # Cooldown (T4, patch): released 2026-09-10 → adopted 2026-11-17 (68 days)
+    # Approved: ADR-INFRA-012. Reviewed: 2026-11-17
+    null = {
+      source  = "hashicorp/null"
+      version = "= 3.3.2"
+    }
+```
+
+`infra/terraform/envs/hetzner/versions.tf` carries the same two blocks, and two more:
+
+```hcl
+    # Creates the Hetzner Cloud VM, network, and firewall — holds the cloud API
+    # token, so a compromised build has full project reach (ADR-INFRA-012 Tier-1).
+    # Vendor: Hetzner Cloud GmbH — https://github.com/hetznercloud/terraform-provider-hcloud
+    # Security disclosure: https://github.com/hetznercloud/terraform-provider-hcloud/security/policy
+    # Cooldown (T1, minor): line 1.70 released 2026-10-05 (≥ 30 days), 1.70.2 released 2026-10-26 (≥ 14 days) → adopted 2026-11-17
+    # Approved: ADR-INFRA-012. Reviewed: 2026-11-17
+    hcloud = {
+      source  = "hetznercloud/hcloud"
+      version = "= 1.70.2"
+    }
+    # Renders the cloud-init template with dynamic values (k3s version). Handles no
+    # credentials and touches nothing on the cluster (ADR-INFRA-012 Tier-4).
+    # Vendor: HashiCorp — https://github.com/hashicorp/terraform-provider-cloudinit
+    # Security disclosure: https://github.com/hashicorp/terraform-provider-cloudinit/security/policy
+    # Cooldown (T4, patch): released 2026-09-11 → adopted 2026-11-17 (67 days)
+    # Approved: ADR-INFRA-012. Reviewed: 2026-11-17
+    cloudinit = {
+      source  = "hashicorp/cloudinit"
+      version = "= 2.4.1"
+    }
+```
+
+`infra/terraform/modules/platform/versions.tf` pins `version = "= 3.3.0"` for `hashicorp/helm`. Each env root's `.terraform.lock.hcl` is regenerated by `terraform -chdir=infra/terraform/envs/<env> init -upgrade`, which the user runs, because it downloads the providers.
+
+**Helm provider 3.x form.** The provider's `docs/guides/v3-upgrade-guide.md` at `v3.3.0` states that `set`, `set_list` and `set_sensitive` are "now a list of nested objects using `[ { ... } ]`", and that the provider's `kubernetes` block becomes an attribute. In both env roots' `main.tf`:
+
+```hcl
+provider "helm" {
+  kubernetes = {
+    config_path = local.kubeconfig_path
+  }
+}
+```
+
+In `infra/terraform/modules/platform/main.tf`, the Cilium release is the block of §3.3 and the Envoy Gateway release the block of §3.5, which sets only `values`. The other three releases:
+
+```hcl
+resource "helm_release" "cert_manager" {
+  depends_on       = [helm_release.envoy_gateway]
+  name             = "cert-manager"
+  repository       = "https://charts.jetstack.io"
+  chart            = "cert-manager"
+  version          = var.cert_manager_version
+  namespace        = "cert-manager"
+  create_namespace = true
+
+  # Install cert-manager's CRDs (Certificate, ClusterIssuer, …) with the chart;
+  # otherwise the chart's controllers reference types that do not yet exist.
+  set = [
+    { name = "crds.enabled", value = "true" },
+  ]
+}
+
+resource "helm_release" "argocd" {
+  depends_on       = [helm_release.cert_manager]
+  name             = "argocd"
+  repository       = "https://argoproj.github.io/argo-helm"
+  chart            = "argo-cd"
+  version          = var.argocd_version
+  namespace        = "argocd"
+  create_namespace = true
+
+  set = [
+    { name = "configs.params.server\\.insecure", value = "true" },
+    { name = "server.service.type", value = "ClusterIP" },
+  ]
+}
+
+# Image Updater polls GHCR for new image digests and commits the updated tag
+# back to git. ArgoCD then detects the commit and syncs the cluster. Its
+# configuration is the ImageUpdater resource in infra/argocd/apps/. It is only
+# active on GHCR image-repo points — a local-registry point leaves it idle.
+resource "helm_release" "argocd_image_updater" {
+  depends_on = [helm_release.argocd]
+  name       = "argocd-image-updater"
+  repository = "https://argoproj.github.io/argo-helm"
+  chart      = "argocd-image-updater"
+  version    = var.argocd_image_updater_version
+  namespace  = "argocd"
+}
+```
+
+The `set` of `config.argocd.insecure` leaves the Image Updater release. The chart's `values.yaml` at `argocd-image-updater-1.3.2` has no `config.argocd` block, because Image Updater 1.x reads Applications through the Kubernetes API and not through the ArgoCD server.
+
+**Image digests (EGC-D-14).** The module opens, after its header comment, with the digest of every image the platform charts deploy. Each digest is the one the vendor's registry serves for the tag at the chart version named beside it, read on 2026-11-17 from the registry's `Docker-Content-Digest` header, and each equals the digest the running pod pulled:
+
+```hcl
+locals {
+  # The digest of every image the platform charts deploy, as the vendor's
+  # registry serves the tag at the chart version named beside it. A chart pin
+  # fixes the tag a chart writes, and the digest fixes the content behind that
+  # tag (ADR-INFRA-012 §3). Each release refuses a chart version other than the
+  # one its digests were read for, so a version bump also updates these.
+  image_pins = {
+    envoy_gateway = {
+      chart = "v1.9.3"
+      image = "v1.9.3@sha256:192fc9bdadb6d2462e8cf7bd702ce3dd9648f3310c6038787448a1f509b7cd9f"
+    }
+    cert_manager = {
+      chart           = "v1.21.3"
+      controller      = "sha256:9f4f96a33c7774cef24466fcd85031997531a03a8d117f151126baa8d1290dcc"
+      webhook         = "sha256:055ac8e9de6a0ba6763794838fe38944acc650f68ebe1b01dd8be079e580f458"
+      cainjector      = "sha256:083d0e906f8eb44e255fe4ff817ae54e49f9ed82e22f1011bb4e9e4f4b8a641f"
+      startupapicheck = "sha256:1c519d4afca1413d1e4ccd78bdc756184418ab55a34569a3b3de39d32f9974e1"
+      acmesolver      = "sha256:c8c1225bb2fe8ab37a330b77f0d8c2ee6a41210fcb54fc07ca606ab9a022b8b7"
+    }
+    argocd = {
+      chart  = "10.10.5"
+      argocd = "v3.5.5@sha256:13db7b10db23283b1b36f855046602e18539a8a8204c9f6f039e8896c8897518"
+      dex    = "v2.46.0@sha256:933fcd3f523338c847b88ef84a7145fb2fcb7b9917f08418612afeaaa2001777"
+      redis  = "8.6.4-alpine@sha256:2cc044fc5a07c9b701f8f1255a309ae9ad7856e694ac03513bf3648c01e40763"
+    }
+    argocd_image_updater = {
+      chart = "1.3.2"
+      image = "v1.3.1@sha256:a578e328e8cbc51badecddea26594247e6d808908d7da8ba127eeb5ac3725f7e"
+    }
+  }
+}
+```
+
+Cilium is absent because its chart writes digests itself. Each of the three releases above gains a `lifecycle` block of the form shown for Envoy Gateway in §3.5, comparing its version variable with its `image_pins` entry's `chart`, and the values that carry the digests:
+
+```hcl
+  # helm_release "cert_manager", after its set
+  # The chart renders "<repository>:<tag>@<digest>" and pulls by the digest.
+  values = [yamlencode({
+    image           = { digest = local.image_pins.cert_manager.controller }
+    webhook         = { image = { digest = local.image_pins.cert_manager.webhook } }
+    cainjector      = { image = { digest = local.image_pins.cert_manager.cainjector } }
+    startupapicheck = { image = { digest = local.image_pins.cert_manager.startupapicheck } }
+    acmesolver      = { image = { digest = local.image_pins.cert_manager.acmesolver } }
+  })]
+
+  # helm_release "argocd", after its set: the image keys, and the health check of EGC-D-15
+  values = [yamlencode({
+    # The chart writes "<repository>:<tag>", so a tag of "<tag>@<digest>" pulls
+    # by the digest.
+    global = { image = { tag = local.image_pins.argocd.argocd } }
+    dex    = { image = { tag = local.image_pins.argocd.dex } }
+    redis  = { image = { tag = local.image_pins.argocd.redis } }
+    configs = {
+      cm = {
+        # ArgoCD assesses no health for an Application resource unless this
+        # check is configured. With it, the root Application waits at each sync
+        # wave until that wave's Applications are Healthy, so the namespaces
+        # carry their Pod Security labels before any workload syncs. The script
+        # is the one ArgoCD's operator manual gives for the app-of-apps pattern.
+        "resource.customizations.health.argoproj.io_Application" = <<-EOT
+          hs = {}
+          hs.status = "Progressing"
+          hs.message = ""
+          if obj.status ~= nil then
+            if obj.status.health ~= nil then
+              hs.status = obj.status.health.status
+              if obj.status.health.message ~= nil then
+                hs.message = obj.status.health.message
+              end
+            end
+          end
+          return hs
+        EOT
+      }
+    }
+  })]
+
+  # helm_release "argocd_image_updater", after its lifecycle block
+  # The chart writes "<repository>:<tag>", so a tag of "<tag>@<digest>" pulls by
+  # the digest.
+  set = [
+    { name = "image.tag", value = local.image_pins.argocd_image_updater.image },
+  ]
+```
+
+How each chart builds the reference, read at the pinned version: cert-manager's `templates/_helpers.tpl` prints `":%s@%s"` of tag and digest; argo-cd's `templates/dex/deployment.yaml:74` and `templates/redis/deployment.yaml:64` join `repository:tag`, and `templates/argocd-server/deployment.yaml:73` joins the global repository with the default tag; the Image Updater's `templates/deployment.yaml:203` joins `repository:tag`. argo-cd also writes the tag into its version label through `regexReplaceAll "[^-A-Za-z0-9_.]"` in `templates/_common.tpl`, so the `@` and `:` of a digest become `-` there and the label stays valid.
+
+**Image Updater configuration.** Image Updater 1.0 replaced its annotations with a custom resource. The v1.0.0 release notes list "Refactor argocd and registry-scanner modules to use CRD Spec instead of Annotations", and `docs/configuration/migration.md` at `v1.3.1` maps each annotation to a field. The chart installs the CRD (`templates/crd-imageupdaters.yaml`, `crds.install: true`). The resource lives with the Applications, so the root Application, in project `default`, applies it, and no AppProject whitelist changes.
+
+```yaml
+# infra/argocd/apps/image-updater.yaml  (new)
+# Image Updater configuration for the register Application. Image Updater
+# follows the digest of the main tag in GHCR and commits each new digest to
+# this repository, so git records every image deployed.
+apiVersion: argocd-image-updater.argoproj.io/v1alpha1
+kind: ImageUpdater
+metadata:
+  name: register
+  namespace: argocd
+spec:
+  applicationRefs:
+    - namePattern: "register"
+      images:
+        - alias: "app"
+          # Replace <org>/<image> with the actual GHCR path.
+          imageName: "ghcr.io/<org>/<image>:main"
+          commonUpdateSettings:
+            # digest tracks the tag's digest, so a reused tag cannot roll the
+            # deployment back without a commit.
+            updateStrategy: "digest"
+            # References the ghcr-image-updater Secret created at bootstrap.
+            pullSecret: "secret:argocd/ghcr-image-updater#password"
+          manifestTargets:
+            helm:
+              name: "image.repository"
+              tag: "image.tag"
+  writeBackConfig:
+    method: "git"
+    gitConfig:
+      branch: "main"
+```
+
+The image name gains the tag `:main`. The `digest` strategy needs a tag to follow (`docs/basics/update-strategies.md` at `v1.3.1`: "The tag name to be inspected must be specified as a version constraint in the image list"), and the annotation's own comment named the main branch. `infra/argocd/apps/register.yaml` loses its `argocd-image-updater.argoproj.io/*` annotations and the comment block above them, and keeps its sync-wave annotation.
+
+**Toolchain.** In `mise.toml`, kubectl becomes `"aqua:kubernetes/kubernetes/kubectl" = "1.36.6"`, with its comment "Pinned to v1.36.6 to stay within ±1 minor of the k3s the cluster runs (v1.36)." and the cooldown line `2026-10-28 → adopted 2026-11-17 (20 days ≥ 7, T4)`. The argocd CLI becomes `"aqua:argoproj/argo-cd" = "3.5.5"`, with its comment "Pinned to v3.5.5 to match the ArgoCD server the argo-cd Helm chart 10.10.5 installs (appVersion v3.5.5)." and the cooldown line `2026-10-12 → adopted 2026-11-17 (36 days ≥ 7, T4)`. `mise.lock` is regenerated by `mise lock`, which the user runs, because it fetches the release checksums.
+
+**Explicit reviews of the three major updates.** ADR-INFRA-012 §4 requires an explicit review for a T1 major update.
+
+*ArgoCD 2.14.1 → 3.5.5 (chart 7.8.0 → 10.10.5).* Read: `docs/operator-manual/upgrading/2.14-3.0.md` through `3.4-3.5.md` at `v3.5.5`. Each breaking change is listed below with whether it touches this repository. The repository was checked with `grep -rln "ApplicationSet\|ignoreDifferences\|argocd-cm\|argocd-rbac-cm\|repositories:\|kustomize" infra/ scripts/`, which matches only `infra/argocd/apps/kyverno.yaml`, a file phase 2 deletes.
+- Fine-grained RBAC for `update`/`delete`, logs RBAC, and RBAC with Dex: no RBAC ConfigMap and no Dex configuration here. The bootstrap admin is unaffected.
+- Default `resource.exclusions`, removed metrics, and ignored status fields: no exclusions configured and no metrics consumer.
+- Removed legacy repository configuration in `argocd-cm`: the repository is registered with `argocd repo add`, which writes a Secret.
+- `applyNestedSelectors`, hydration paths and the ApplicationSet CRD size: no ApplicationSet and no source hydrator.
+- Annotation-based tracking by default: the cluster is created fresh, so nothing carries the label-based tracking.
+- Cluster version format, event-listing methods, UI extensions and GnuPG verification: not used.
+- Helm upgraded to 4.2.0 in 3.5: an OCI chart repository on plain HTTP needs `insecureOCIForceHttp`. None is used. ArgoCD 3.5 renders the local charts with Helm 4, while `helm lint` and `helm template` here run Helm 3.21.4 from `mise.toml`. The two can disagree on a chart. The phase 2 syncs are where the difference would show.
+
+The chart's `configs.params` block and `server.service` key, which Terraform sets, exist in `charts/argo-cd/values.yaml` at `argo-cd-10.10.5`.
+
+*Image Updater 0.11.0 → 1.3.2.* The annotations are replaced by the `ImageUpdater` resource above. The `config.argocd` values are removed. Image Updater still writes back to git and still reads the pull secret by reference.
+
+*Helm provider 2.17.0 → 3.3.0.* The `set` lists and the `kubernetes` attribute above. The cluster is created again (below), so no Terraform state carries a 2.x resource into 3.x.
+
+**Re-creating the cluster.** `null_resource.cluster` is replaced only when `cluster_name` or `kubeconfig_path` change, so a new `k3d_image` leaves the running cluster in place. The cluster from the first apply holds only the registry, k3s and Cilium. The user runs `terraform -chdir=infra/terraform/envs/local destroy` before the next apply. The destroy runs after `init -upgrade`, because the configuration is in the 3.x form, which an installed 2.17.0 provider refuses.
+
+**PLAN-TLS.** Envoy Gateway v1.9.3's default proxy image is `docker.io/envoyproxy/envoy:distroless-v1.39.5@sha256:9d84a586119a27b50437dbb01eccd4722832741539b1ed53c8e9d6da6067a6e0` (`api/v1alpha1/shared_types.go`, `DefaultEnvoyProxyImage`). PLAN-TLS §4.6 pins the same image for the SpiceDB proxy, so the proxy and the edge run one Envoy release.
+
 ## 4. Phases
 
 Each phase ends with a fresh local bring-up from Terraform and a green run of the suites that phase and the earlier ones name. A suite is rewritten in the phase that changes its subject, so no phase closes on a suite that still asserts Istio. There is no in-place migration. The current cluster is inventoried, torn down and recreated. Hetzner is not provisioned.
@@ -2342,8 +2801,8 @@ Each phase from 1 to 5 adds the steps of its fresh bring-up to `docs/plans/EGC-B
 |---|---|---|
 | 0a | Write ADR-INFRA-018 (§5). Amend the records §5 lists. Update `.claude/skills/infra-adr-constraints/SKILL.md` for each of them, and the four other infra skills that name mesh resources. Archive ADR-INFRA-008 and amend ADR-INFRA-003, 012, 014 and 016 per EGC-D-7. Write `docs/plans/EGC-TEST-DISPOSITION.md` (new): one row for each rule in the four conftest policies this plan deletes and for each test in the BATS suites it deletes or rewrites, marked kept, moved to a named new test, or retired with its reason. Present that document and the AppProject whitelist change of phase 2 for approval. They are decision triggers 8 and 1 of the working protocol. Record the amendment of register's ADR-012 as a task in `register/docs/dev/TODO.md`. | records merged; the disposition and the whitelist change approved |
 | 0b | Inventory the current cluster and remove it. Record `k3d cluster list`, `helm list -A`, `kubectl get ns`, `kubectl get crd \| grep -E 'istio\|gateway'`, `kubectl -n argocd get applications` and `terraform -chdir=infra/terraform/envs/local state list` in `docs/plans/EGC-PHASE-0B-INVENTORY.md` (new). Then `terraform -chdir=infra/terraform/envs/local destroy`, `k3d cluster delete` and `k3d registry delete` for what Terraform did not own, and `docker volume ls` for leftover volumes. | `k3d cluster list` is empty, `docker ps` shows no k3d container, the Terraform state is empty |
-| 1 | Platform: the Terraform module per §3.5 and §3.3, with `opa-system` in Envoy Gateway's watch list, k3s without kube-proxy in both environments, `mise.toml` without istioctl, the namespaces chart without `meshEnroll` and with the `opa-system` entry. `mtls-enforcement.bats` is replaced by `encryption.bats`, which asserts WireGuard here and is extended by PLAN-TLS. This is the first apply of `infra/terraform/envs/local`: the directory holds no state, and the current cluster was built by hand. | `mise run tf:apply local` succeeds; `cilium status` reports `KubeProxyReplacement: True` and `Encryption: Wireguard`; V-6 and V-8 pass; `encryption.bats` green |
-| 2 | Edge: the manifests of §3.2 under `infra/k8s/gateway/`, with the backends of EGC-D-9, the access-log format and the `ReferenceGrant`; `infra/k8s/istio/` and `infra/k8s/opa/ext-authz-filter.yaml` deleted. OPA moves to `opa-system` (EGC-D-10): its Application's destination and `infra/k8s/network-policy/opa-system.yaml`. The AppProject whitelists as approved in phase 0a: the Istio kinds and the `istio-system` destination leave, `SecurityPolicy`, `ClientTrafficPolicy`, `EnvoyProxy` and `ReferenceGrant` join the namespace list, `opa-system` joins the destinations, and `GatewayClass` joins the cluster list. The edge path's network rules of §3.3, without which no request reaches the application over the ingress: `allow-ingress-gateway-from-world`, `allow-egress-gateway` in `envoy-gateway.yaml`, `allow-ingress-frontend-from-gateway`, `allow-ingress-register-from-gateway` and `allow-ingress-keycloak-from-gateway`. The ArgoCD objects of §3.7. `edge-routing.bats` per §3.9. Kyverno removed per EGC-D-7: its Application, its AppProject, its namespace entry, the ClusterPolicy, `kyvernopolicy.rego` and its line in `run-regression.sh`. The conftest policies of §3.8 replace `envoyfilter.rego`, `peerauthentication.rego`, `requestauthentication.rego` and `authorizationpolicy.rego`, `ciliumnetworkpolicy.rego` recognises the new front door, and `run-regression.sh` runs them. `header-security.bats`, `opa-authz.bats`, `admin-path-deny.bats`, `pod-security.bats` and the helper change per §3.9. | V-1, V-2, V-3, V-5, V-9, V-10 to V-15 and V-17 to V-20 pass; EGC-D-5 is ruled; those five suites and `mise run test:static` green |
+| 1 | Platform: the Terraform module per §3.5 and §3.3, with `opa-system` in Envoy Gateway's watch list, k3s without kube-proxy in both environments, `mise.toml` without istioctl, the namespaces chart without `meshEnroll` and without the `kyverno` entry, with the `opa-system` and `cert-manager` entries and the comments naming the watch list. The Hetzner installer fetched at the pinned tag and checked by SHA-256 (§3.13). `mtls-enforcement.bats` is replaced by `encryption.bats`, which asserts WireGuard here and is extended by PLAN-TLS. The versions, provider pins, Helm provider 3.x form, `ImageUpdater` resource and toolchain pins of §3.13 (EGC-D-12), with the cluster of the first apply destroyed before the next. This is the first apply of `infra/terraform/envs/local`: the directory held no state, and the previous cluster was built by hand. | `mise run tf:apply local` succeeds; `cilium status` reports `KubeProxyReplacement: True` and `Encryption: Wireguard`; V-8, V-22, V-23 and the `cilium status` half of V-6 pass; `encryption.bats` green. The `curl` half of V-6 needs the Gateway and closes with phase 2 |
+| 2 | Edge: the manifests of §3.2 under `infra/k8s/gateway/`, with the backends of EGC-D-9, the access-log format and the `ReferenceGrant`; `infra/k8s/istio/` and `infra/k8s/opa/ext-authz-filter.yaml` deleted. OPA moves to `opa-system` (EGC-D-10): its Application's destination and `infra/k8s/network-policy/opa-system.yaml`. The AppProject whitelists as approved in phase 0a: the Istio kinds and the `istio-system` destination leave, `SecurityPolicy`, `ClientTrafficPolicy`, `EnvoyProxy` and `ReferenceGrant` join the namespace list, `opa-system` joins the destinations, and `GatewayClass` joins the cluster list. The edge path's network rules of §3.3, without which no request reaches the application over the ingress: `allow-ingress-gateway-from-world`, `allow-egress-gateway` in `envoy-gateway.yaml`, `allow-ingress-frontend-from-gateway`, `allow-ingress-register-from-gateway` and `allow-ingress-keycloak-from-gateway`. The ArgoCD objects of §3.7. `edge-routing.bats` per §3.9. Kyverno removed per EGC-D-7: its Application, its AppProject, the ClusterPolicy, `kyvernopolicy.rego` and its line in `run-regression.sh`. The conftest policies of §3.8 replace `envoyfilter.rego`, `peerauthentication.rego`, `requestauthentication.rego` and `authorizationpolicy.rego`, `ciliumnetworkpolicy.rego` recognises the new front door, and `run-regression.sh` runs them. `header-security.bats`, `opa-authz.bats`, `admin-path-deny.bats`, `pod-security.bats` and the helper change per §3.9. | V-1, V-2, V-3, V-5, V-6, V-9, V-10 to V-15 and V-17 to V-20 pass; EGC-D-5 is ruled; those five suites and `mise run test:static` green |
 | 3 | East-west: the removals of §3.3 in `register.yaml`, `infra.yaml` and `argocd.yaml`, and `allow-ingress-intra-namespace`. `network-isolation.bats` and `health-probes.bats` change per §3.9. `ciliumnetworkpolicy.rego` loses its rules on the probe address. The files of §3.10. | V-4, V-7 and V-16 pass; those two suites and `mise run test:static` green |
 | 4 | OPA, SpiceDB and PostgreSQL: `allow.rego` changed only if EGC-D-5 requires it; EGC-D-4 implemented; workspace records in PostgreSQL per §3.12 (EGC-D-8), with the two Secrets applied by hand before the sync. | `tests/opa/allow_test.rego` green; `spicedb*.bats` green; V-21 passes |
 | 5 | The whole suite in strict mode. `tests/run-regression.sh` without its Istio steps. Every row of `EGC-TEST-DISPOSITION.md` is checked against the suites as they now stand. | `mise run test` green in strict mode |
@@ -2360,7 +2819,7 @@ Each phase from 1 to 5 adds the steps of its fresh bring-up to `docs/plans/EGC-B
 | ADR-INFRA-009 | §1's chain moves from the waypoint to Envoy Gateway's `SecurityPolicy`. §2 and §3 stand. |
 | ADR-INFRA-013 | §1 "k3s kube-proxy is kept" and the rejected alternative of kube-proxy replacement are superseded by EGC-D-2. §3's rule selects the proxy pods of EGC-D-1, and its port becomes the proxy's container port 10443, which serves the listener on 443 (§3.3, check V-17). §2 stands. |
 | ADR-INFRA-015 | Per EGC-D-4: §1 stands, §2 and §3 are retired, and a new section records the accepted residual. That section, §6, also records the SpiceDB proxy of PLAN-TLS §4.6, ruled on 2026-11-16, and the narrower residual it leaves. |
-| ADR-INFRA-012 | The rule stands. §4 states how a new adoption's period is counted, ruled 2026-11-15, and the pin of §3.5 meets it. The §7 registry gains a row for `envoyproxy/gateway-helm` with the approval record of §3.5 and loses the Istio row and the `kyverno/kyverno` row (EGC-D-7). Its toolchain row loses `istioctl`. Its implementation table loses the `kyverno.yaml` row. |
+| ADR-INFRA-012 | §4 states how a new adoption's period is counted, ruled 2026-11-15. Amended 2026-11-17 for EGC-D-12: no period is longer than 30 days, the T1 new-adoption and major-update periods fall from 90 days to 30, and a minor or major update counts from the first release of the line moved to. The pins of §3.13 meet it. The §7 registry carries the versions of §3.13 with their cooldown records, gains a row for `envoyproxy/gateway-helm` and loses the Istio row and the `kyverno/kyverno` row (EGC-D-7). Its toolchain row loses `istioctl`. Its implementation table loses the `kyverno.yaml` row. |
 | ADR-INFRA-016 | The rule stands. The scope sentence of §1 and the platform-chart table of §2 name Envoy Gateway in place of Istio. The `kyverno/kyverno` exception row of §2 and the `kyverno.yaml` implementation row leave (EGC-D-7). |
 | ADR-INFRA-017 | The rule stands. The tool list in its context loses `istioctl`. |
 | ADR-INFRA-001, 002, 005, 010 | The rules stand. Each has passages that name an Istio resource, the tunnel, or the `mesh-policy` Application, and those passages are reworded: the file path in 001's implementation table, the example policy in 002, the example manifests in 005, the port note in 010. |
@@ -2387,7 +2846,7 @@ The `infra-adr-constraints` skill restates rules from ADR-INFRA-004, 007, 009, 0
 
 **EGC-D-4 — ruled: SpiceDB keys stay separate per caller, and the write gate is retired.** ADR-INFRA-015 §1 stands. Its gate on `WriteRelationships`, keyed on the caller's mesh identity, has no identity to key on once the mesh is gone. Cilium admits SpiceDB only from the register pod and the runner. The accepted residual: a compromised register server may write any relation type. Within one tenant that adds little, because an owner grant already confers every permission. "One SpiceDB per tenant" stays the recorded boundary for tenants. It needs a tenant concept in register's model, and no plan in either repository holds it today. The proxy of PLAN-TLS §4.6, ruled on 2026-11-16, later limits register to its two SpiceDB calls.
 
-**EGC-D-7 — ruled 2026-11-16: the proxy pod's seccomp profile is set in the `EnvoyProxy`, and Kyverno is removed.** ADR-INFRA-008 installed Kyverno only to add `seccompProfile: RuntimeDefault` to pods a controller generates in `register`. Its obsolescence criterion is "when every controller-generated pod in `register` — the Envoy Gateway proxy — carries `seccompProfile: RuntimeDefault` without the mutation". Envoy Gateway v1.8.6 sets that profile on both proxy containers by default (§3.6), and the `EnvoyProxy` of §3.2 sets it on the pod. No other controller generates pods in `register`. A pod created there without the profile is refused by the `restricted` Pod Security level, and the Deployment's events name the field. Removing Kyverno removes an upstream chart with 22 CRDs, its webhooks and its cluster-wide roles.
+**EGC-D-7 — ruled 2026-11-16: the proxy pod's seccomp profile is set in the `EnvoyProxy`, and Kyverno is removed.** ADR-INFRA-008 installed Kyverno only to add `seccompProfile: RuntimeDefault` to pods a controller generates in `register`. Its obsolescence criterion is "when every controller-generated pod in `register` — the Envoy Gateway proxy — carries `seccompProfile: RuntimeDefault` without the mutation". Envoy Gateway sets that profile on both proxy containers by default, read at v1.8.6 for this ruling and again at v1.9.3 (§3.6), and the `EnvoyProxy` of §3.2 sets it on the pod. No other controller generates pods in `register`. A pod created there without the profile is refused by the `restricted` Pod Security level, and the Deployment's events name the field. Removing Kyverno removes an upstream chart with 22 CRDs, its webhooks and its cluster-wide roles.
 
 **EGC-D-8 — ruled 2026-11-17: the cluster stores workspace records in PostgreSQL.** Persistence in the cluster means both stores: Irmin for the trees and PostgreSQL for the workspace record. §3.12 writes the change out.
 
@@ -2396,6 +2855,16 @@ The `infra-adr-constraints` skill restates rules from ADR-INFRA-004, 007, 009, 0
 **EGC-D-10 — ruled 2026-11-16: OPA runs in its own namespace, `opa-system`, reached through a `ReferenceGrant`.** The reason: the `app` AppProject and the `deployer` Role may write Deployments and ConfigMaps in `register`, which is what OPA and its policy are, and neither reaches `opa-system`. The wiring is the standard Gateway API one: the SecurityPolicies name the Service `opa` in `opa-system`, a `ReferenceGrant` there permits it, and `opa-system` joins the controller's watch list. A watched namespace gives the controller a Role that may write Services, ConfigMaps and Deployments there. That adds no power over the authorization decision, because the controller already writes the proxy's configuration, which decides whether OPA is called at all. The network path does not change: every pod is on one node, and Cilium admits OPA's 9191 from the proxy pods only, in either namespace. ADR-INFRA-002 §4 was amended for this ruling on 2026-11-17.
 
 **EGC-D-11 — ruled 2026-11-17: the bring-up is recorded as it runs, and the tutorial run ends with the suite.** Phases 1 to 5 write their manual bring-up steps into `EGC-BRINGUP-LOG.md` as they run them, and phase 6 writes the tutorial set from that record. The reason for the record: Terraform and ArgoCD hold most of the bring-up, and the steps they do not hold are the ones lost when the tutorial is written from memory after the phases, recovery steps above all. The reason for ending the tutorial run with `mise run test`: following a tutorial shows its commands work, while the suite shows the platform has the properties this plan states. Leaving out `allow-ingress-register-from-gateway`, for example, leaves every pod Ready and the frontend loading, and only `edge-routing.bats` and `network-isolation.bats` see the API calls dropped. The validation of the Istio-era `docs/tutorial-paths/gitops-rollout.md`, paused at its Section 4, is not resumed, because phase 0b removes the cluster it describes and phase 6 replaces it.
+
+**EGC-D-12 — ruled 2026-11-17: every platform component moves to the newest version its cooldown allows, and no cooldown is longer than one month.** The user ruled after the first apply failed: Envoy Gateway v1.8.6's Gateway API CRDs need a newer Kubernetes than k3s v1.30.0, and line 1.8 reached end of life on 2026-11-08. ADR-INFRA-012 §4 was amended the same day: the T1 new-adoption and major-update periods fall from 90 to 30 days, and an update counts from the first release of the line moved to. §3.13 lists the versions, the forced changes and the explicit reviews of the three major updates.
+
+**EGC-D-13 — ruled 2026-11-17: pods use Cilium's per-packet Service translation (`socketLB.hostNamespaceOnly=true`).** The second apply's pods could not reach the API server through `10.43.0.1:443`. From the CoreDNS pod's network namespace a connection to `10.43.0.1:443` timed out, while `172.19.0.3:6443`, the node's address, answered. Cilium's service table held the right backend, and its status read `Socket LB Coverage: Full`, so pod traffic depended on connect-time translation, which did not take effect in the k3d node. Cilium's kube-proxy-free guide at `v1.20.4` documents `socketLB.hostNamespaceOnly=true` for pods where "the socket-level loadbalancer is ineffective (e.g., KubeVirt, Kata Containers, gVisor)": it "re-enables service lookup in the tc bpf program". Applied by hand to the cluster, it gave `Socket LB Coverage: Hostns-only`, `10.43.0.1:443` answered from the pod's network, and every kube-system pod became ready. Kube-proxy stays removed, so ADR-INFRA-013 §1 and ADR-INFRA-018 §5 hold. The alternatives were Cilium's own cgroup mount settings, whose premise the node's cgroup tree contradicted, and kube-proxy in the local cluster, which deviates from both records. The setting is in §3.3.
+
+**EGC-D-14 — ruled 2026-11-17: every image the platform charts deploy is pinned by digest.** The security review found seven running images pinned by tag only: the Envoy Gateway controller, three cert-manager images, ArgoCD, the Image Updater, Dex and Redis. ADR-INFRA-012 §3 states "Container image | Digest (`sha256:...`). Tag is documentation only." A chart's version pin fixes the tag the chart writes and not the content behind it, so a tag moved in the vendor's registry would run new content at the next pod start. The alternative was an ADR-INFRA-012 amendment letting a chart's version govern its images, which accepts that path. The digests and the values that carry them are in §3.5 and §3.13. Each release's `precondition` refuses a chart version its digests were not read for.
+
+**EGC-D-15 — ruled 2026-11-17: the root Application waits at each sync wave, and a test checks the namespace labels.** The platform module creates `register` and `opa-system` bare (§3.5), so an Application targeting them no longer fails while the namespaces chart has not labelled them. ArgoCD's `docs/operator-manual/health.md` at `v3.5.5` states: "The health assessment of `argoproj.io/Application` CRD has been removed in argocd 1.8 … You might need to restore it if you are using app-of-apps pattern and orchestrating synchronization using sync waves." The live `argocd-cm` held no such check, so waves 0 to 4 did not wait for each other, and a pod admitted before its namespace's label is never checked again by Pod Security. The ArgoCD release gains that page's health check (§3.13), and `pod-security.bats` gains tests 5.3 and 5.4 (§3.9). The cost the user accepted: a child Application that never becomes healthy halts every later wave. The alternative of Terraform writing the labels was not chosen, because it writes one value from two tools and leaves the other waves unordered.
+
+**EGC-D-16 — ruled 2026-11-17: the namespace step follows the cluster and creates only a missing namespace.** As first written, `null_resource.watched_namespaces` ran again only when its namespace list changed. After `terraform apply -replace=null_resource.cluster` it did not run, and the Envoy Gateway release then failed with `namespaces "register" not found`. When the list changed, its `kubectl apply` of a bare Namespace deleted the labels ArgoCD had written, until self-heal restored them. The step now carries `cluster_id` in its triggers, and it creates a namespace only when `kubectl get` finds none (§3.5). The kubeconfig path reaches kubectl through the environment, which also removes the unquoted path the security review noted. The alternative, a recovery note in the bring-up log, left the label strip in place with no error. No destroy step is added. A full destroy removes the cluster or the VM, and a step deleting the namespaces would wait on the stale `metrics.k8s.io` API that the bring-up log records.
 
 **EGC-D-5 — open: the format of the roles header.**
 The claim `realm_access.roles` is an array. `allow.rego` parses the header `x-user-roles` as a JSON array. Whether Envoy Gateway writes an array claim as a JSON array string is unverified, and check V-2 settles it. If it does, there is nothing to decide. If it does not, the options are to change `allow.rego` to the form Envoy Gateway writes, or to map the roles to a single-valued claim in the Keycloak realm (`infra/helm/keycloak/realms/*.json`). The options are weighed when the emitted form is known.
@@ -2409,7 +2878,7 @@ The claim `realm_access.roles` is an array. `allow.rego` parses the header `x-us
 | V-3 no token on a protected route | `curl -sk https://localhost:8443/api/anything -o /dev/null -w '%{http_code}'` | `401` |
 | V-4 kubelet probes under default-deny | `kubectl -n register get pods` after the healthcheck CiliumNetworkPolicies are deleted | all Ready; if not, a `fromEntities: [host]` rule is added and §3.3 updated |
 | V-5 proxy pod under `restricted` | `kubectl -n register get pods -l gateway.envoyproxy.io/owning-gateway-name=register-ingress`; `kubectl -n register get events --field-selector reason=FailedCreate` | pod Running, no PodSecurity event; otherwise the EGC-D-1 fallback |
-| V-6 kube-proxy replacement with servicelb | `cilium status`; `curl -sk https://<node-ip>:443/health` from outside the cluster | `KubeProxyReplacement: True`; `200` |
+| V-6 kube-proxy replacement with servicelb | `cilium status`; `kubectl -n kube-system wait --for=condition=Ready pod --all --timeout=120s`, whose pods each reach the API server through `10.43.0.1` (EGC-D-13); `curl -sk https://<node-ip>:443/health` from outside the cluster | `KubeProxyReplacement: True`; every pod `condition met`; `200` |
 | V-7 port rule enforced inside the namespace | `bats tests/bats/network-isolation.bats -f '6\.'`: a pod with the register label calls the Irmin pod's IP on port 9999 | curl exit 28, a timeout. Exit 7, a refusal, means the packet reached the pod |
 | V-8 WireGuard | `cilium encrypt status` | `Encryption: Wireguard` (`encryption.bats`) |
 | V-9 trust store of the Envoy image | `kubectl -n register exec <proxy-pod> -- cat /etc/ssl/certs/ca-certificates.crt \| grep -c eMudhra` | `0`; otherwise the proxy image is overridden through an `EnvoyProxy` resource to the image the 1.9.3 notes name |
@@ -2424,6 +2893,8 @@ The claim `realm_access.roles` is an array. `allow.rego` parses the header `x-us
 | V-18 the served version of `ReferenceGrant` | `kubectl get crd referencegrants.gateway.networking.k8s.io -o jsonpath='{.spec.versions[?(@.served==true)].name}'` | `v1beta1` among the versions; otherwise `referencegrant.yaml` takes the version listed |
 | V-19 no path in the edge's access log | `curl -sk https://localhost:8443/w/AAAAAAAAAAAAAAAAAAAAAA -o /dev/null`, then `kubectl -n register logs -l gateway.envoyproxy.io/owning-gateway-name=register-ingress -c envoy --since=1m \| grep -c AAAAAAAAAAAAAAAAAAAAAA` | `0`, and the last line carries `route_name` |
 | V-20 the API path lists agree | `bats tests/bats/edge-routing.bats -f '1\.'` | both pass; a path either test names is added to the routes or to the frontend image |
+| V-22 every platform image is pulled by digest (EGC-D-14) | `kubectl get pods -A -o jsonpath='{range .items[*]}{range .spec.containers[*]}{.image}{"\n"}{end}{end}' \| grep -v '@sha256:' \| grep -v -e '^rancher/' -e 'coredns' -e 'local-path' -e 'metrics-server' -e 'klipper'` | no line: every Envoy Gateway, cert-manager, ArgoCD, Dex, Redis and Image Updater container names a digest. The excluded images belong to k3s itself |
+| V-23 the root Application holds a wave until it is Healthy (EGC-D-15) | `kubectl -n argocd get cm argocd-cm -o jsonpath='{.data.resource\.customizations\.health\.argoproj\.io_Application}' \| head -1` | `hs = {}` |
 | V-21 a workspace survives a register restart | create a workspace over the ingress and note its key; `kubectl -n register rollout restart deploy/register`; when it is Ready, `GET /w/<key>/risk-trees` with `X-Branch: main` | `200`, the tree created before the restart listed |
 | Suite | `mise run test` | exit code 0, strict mode |
 

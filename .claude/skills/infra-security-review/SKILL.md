@@ -365,8 +365,9 @@ deviation silently breaks the entire identity model.*
   CVE identifier in the commit.
   → **MUST-FIX** if the cooldown period has not elapsed (except CVE exception).
 
-  Repo-specific (ADR-INFRA-012): T1 artifacts require 90 days from public
-  release for new adoptions; T2 require 30 days. T1/T2 artifacts sourced from
+  Repo-specific (ADR-INFRA-012): T1 and T2 artifacts require 30 days from
+  public release for new adoptions, and a T1 major update also needs an
+  explicit review. T1/T2 artifacts sourced from
   a community fork, mirror, or third-party distribution are rejected
   unconditionally — write local infrastructure instead.
 

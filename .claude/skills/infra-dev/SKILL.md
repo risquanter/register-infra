@@ -45,6 +45,10 @@ kubectl -n register get pods -l gateway.envoyproxy.io/owning-gateway-name=regist
 ## k3d Cluster
 
 ```bash
+# Disk space: a node tainted node.kubernetes.io/disk-pressure leaves pods Pending.
+# Checks and the ways to free space, each with its consequences: docs/DISK-SPACE.md
+df -h / && docker system df
+
 # List clusters
 k3d cluster list
 
@@ -169,6 +173,11 @@ helm template opa infra/helm/opa | conftest test - --policy tests/conftest/
 ## Bats (Behavioural Tests — Requires Running Cluster)
 
 ```bash
+# Run named suites against the local cluster: checks the API server and the
+# disk-pressure taint first, then stops at the first failing suite
+tests/bats/run-suites.sh encryption
+tests/bats/run-suites.sh all
+
 # Run all bats suites
 bats tests/bats/
 

@@ -56,15 +56,18 @@ No artifact is adopted at the moment of its release. The following minimum waiti
 
 | Tier | New adoption | Patch update | Minor update | Major update |
 |---|---|---|---|---|
-| **T1** | 90 days | 14 days | 30 days | 90 days + explicit review |
+| **T1** | 30 days | 14 days | 30 days | 30 days + explicit review |
 | **T2** | 30 days | 7 days | 14 days | 30 days |
 | **T3** | 14 days | 3 days | 7 days | 14 days |
 | **T4** | 7 days | immediate | 7 days | 14 days |
 
 The clock starts when the release is publicly available, not when we become aware of it. The purpose is to harvest community-reported issues (CVEs, breaking changes, malicious commits) before they reach this repo.
 
-For a new adoption, the new-adoption period counts from the first public release of the minor line being adopted. The pinned patch of that line must also have passed the patch period from its own release. The line's age is what the community has had time to examine. The patch period covers the code a later patch adds to it. Example: a T1 line first released on 2026-05-12 may be adopted from 2026-08-10, and its patch released on 2026-10-26 may be pinned from 2026-11-09.
+No period is longer than 30 days.
 
+For a new adoption, the new-adoption period counts from the first public release of the minor line being adopted. The pinned patch of that line must also have passed the patch period from its own release. The line's age is what the community has had time to examine. The patch period covers the code a later patch adds to it. Example: a T1 line first released on 2026-05-12 may be adopted from 2026-06-11, and its patch released on 2026-10-26 may be pinned from 2026-11-09.
+
+A minor or major update counts the same way: the minor or major period from the first public release of the line being moved to, and the patch period from the pinned patch's own release. For a Helm chart, each chart minor version is a line. Example: a T1 chart whose `10.10` line was first released on 2026-10-07 may be pinned at `10.10.5`, released on 2026-10-15, from 2026-11-06.
 Exception: a security patch for a confirmed CVE in a currently deployed artifact may bypass the cooldown. The bypass must be documented in the commit message with the CVE identifier.
 
 ### 5. Security Disclosure Requirement (T1 and T2)
@@ -106,11 +109,11 @@ not preferred (Cilium and Envoy Gateway charts are too complex to reproduce loca
 
 | Chart | Vendor repo | Version | Security disclosure | Cooldown elapsed | Reviewed |
 |---|---|---|---|---|---|
-| `cilium/cilium` | `https://helm.cilium.io` | 1.17.0 | `github.com/cilium/cilium/security/policy` | Pre-ADR | 2026-08-19 |
-| `envoyproxy/gateway-helm` | `oci://docker.io/envoyproxy` | v1.8.6 | `github.com/envoyproxy/gateway/blob/main/SECURITY.md` | line 1.8 released 2026-05-12 (≥ 90 days, T1 new); patch 1.8.6 released 2026-10-26 (≥ 14 days, T1 patch) | 2026-11-09 |
-| `jetstack/cert-manager` | `https://charts.jetstack.io` | 1.17.0 | `github.com/cert-manager/cert-manager/security/policy` | Pre-ADR | 2026-08-19 |
-| `argoproj/argo-cd` | `https://argoproj.github.io/argo-helm` | 7.8.0 | `github.com/argoproj/argo-cd/security/policy` | Pre-ADR | 2026-08-19 |
-| `argoproj/argocd-image-updater` | `https://argoproj.github.io/argo-helm` | 0.11.0 | `github.com/argoproj/argo-helm/security/policy` | Pre-ADR | 2026-08-19 |
+| `cilium/cilium` | `https://helm.cilium.io` | 1.20.4 | `github.com/cilium/cilium/security/policy` | line 1.20 released 2026-07-29 (≥ 30 days, T1 minor); patch 1.20.4 released 2026-10-23 (≥ 14 days, T1 patch) | 2026-11-17 |
+| `envoyproxy/gateway-helm` | `oci://docker.io/envoyproxy` | v1.9.3 | `github.com/envoyproxy/gateway/blob/main/SECURITY.md` | line 1.9 released 2026-08-15 (≥ 30 days, T1 minor); patch 1.9.3 released 2026-10-26 (≥ 14 days, T1 patch) | 2026-11-17 |
+| `jetstack/cert-manager` | `https://charts.jetstack.io` | v1.21.3 | `github.com/cert-manager/cert-manager/security/policy` | line 1.21 released 2026-07-08 (≥ 30 days, T1 minor); patch 1.21.3 released 2026-10-23 (≥ 14 days, T1 patch) | 2026-11-17 |
+| `argoproj/argo-cd` | `https://argoproj.github.io/argo-helm` | 10.10.5 | `github.com/argoproj/argo-cd/security/policy` | major 10 released 2026-06-26 and line 10.10 released 2026-10-07 (≥ 30 days, T1 major); 10.10.5 released 2026-10-15 (≥ 14 days, T1 patch); explicit review in PLAN-EGC §3.13 | 2026-11-17 |
+| `argoproj/argocd-image-updater` | `https://argoproj.github.io/argo-helm` | 1.3.2 | `github.com/argoproj/argo-helm/security/policy` | major 1 released 2025-11-11 and line 1.3 released 2026-09-02 (≥ 30 days, T1 major); 1.3.2 released 2026-10-12 (≥ 14 days, T1 patch); explicit review in PLAN-EGC §3.13 | 2026-11-17 |
 
 The Terraform **providers** carry their own §6 approval records inline in each env
 root's `versions.tf`: `envs/hetzner` uses all four (hcloud, helm, cloudinit, null);
