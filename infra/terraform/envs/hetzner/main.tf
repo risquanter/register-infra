@@ -67,7 +67,8 @@ data "cloudinit_config" "node" {
   part {
     content_type = "text/cloud-config"
     content = templatefile("${path.module}/cloud-init.yaml", {
-      k3s_version = var.k3s_version
+      k3s_version        = var.k3s_version
+      k3s_install_sha256 = var.k3s_install_sha256
     })
   }
 }
@@ -127,7 +128,7 @@ resource "null_resource" "kubeconfig" {
 # ── Helm provider — targets the cluster created above ────────────────────────
 
 provider "helm" {
-  kubernetes {
+  kubernetes = {
     config_path = local.kubeconfig_path
   }
 }
@@ -139,7 +140,10 @@ module "platform" {
   depends_on = [null_resource.kubeconfig]
 
   cilium_version               = var.cilium_version
-  istio_version                = var.istio_version
+  envoy_gateway_version        = var.envoy_gateway_version
+  k8s_api_host                 = "127.0.0.1"
+  kubeconfig_path              = local.kubeconfig_path
+  cluster_id                   = hcloud_server.node.id
   cert_manager_version         = var.cert_manager_version
   argocd_version               = var.argocd_version
   argocd_image_updater_version = var.argocd_image_updater_version

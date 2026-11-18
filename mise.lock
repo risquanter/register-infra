@@ -93,64 +93,64 @@ url_api = "https://api.github.com/repos/aquasecurity/trivy/releases/assets/49993
 provenance = "cosign"
 
 [[tools."aqua:argoproj/argo-cd"]]
-version = "2.14.1"
+version = "3.5.5"
 backend = "aqua:argoproj/argo-cd"
 
 [tools."aqua:argoproj/argo-cd"."platforms.linux-arm64"]
-checksum = "sha256:b7815040b02d03ccaa721cfcdff5786cd233b77cd3f9fc291c95ac85a0ba9faf"
-url = "https://github.com/argoproj/argo-cd/releases/download/v2.14.1/argocd-linux-arm64"
-url_api = "https://api.github.com/repos/argoproj/argo-cd/releases/assets/225984255"
+checksum = "sha256:13f423b9014e212a3e0052b7826e1d6b95ee5ac156f2436fc856f2eb8c827537"
+url = "https://github.com/argoproj/argo-cd/releases/download/v3.5.5/argocd-linux-arm64"
+url_api = "https://api.github.com/repos/argoproj/argo-cd/releases/assets/633520284"
 
 [tools."aqua:argoproj/argo-cd"."platforms.linux-arm64".provenance.slsa]
-url = "https://github.com/argoproj/argo-cd/releases/download/v2.14.1/argocd-cli.intoto.jsonl"
+url = "https://github.com/argoproj/argo-cd/releases/download/v3.5.5/argocd-cli.intoto.jsonl"
 
 [tools."aqua:argoproj/argo-cd"."platforms.linux-arm64-musl"]
-checksum = "sha256:b7815040b02d03ccaa721cfcdff5786cd233b77cd3f9fc291c95ac85a0ba9faf"
-url = "https://github.com/argoproj/argo-cd/releases/download/v2.14.1/argocd-linux-arm64"
-url_api = "https://api.github.com/repos/argoproj/argo-cd/releases/assets/225984255"
+checksum = "sha256:13f423b9014e212a3e0052b7826e1d6b95ee5ac156f2436fc856f2eb8c827537"
+url = "https://github.com/argoproj/argo-cd/releases/download/v3.5.5/argocd-linux-arm64"
+url_api = "https://api.github.com/repos/argoproj/argo-cd/releases/assets/633520284"
 
 [tools."aqua:argoproj/argo-cd"."platforms.linux-arm64-musl".provenance.slsa]
-url = "https://github.com/argoproj/argo-cd/releases/download/v2.14.1/argocd-cli.intoto.jsonl"
+url = "https://github.com/argoproj/argo-cd/releases/download/v3.5.5/argocd-cli.intoto.jsonl"
 
 [tools."aqua:argoproj/argo-cd"."platforms.linux-x64"]
-checksum = "sha256:3df8a0f614fac04624e591d0d232aae17d3cf0426c055dfff6ded6b79cf480a0"
-url = "https://github.com/argoproj/argo-cd/releases/download/v2.14.1/argocd-linux-amd64"
-url_api = "https://api.github.com/repos/argoproj/argo-cd/releases/assets/225984256"
+checksum = "sha256:c3ddfa606fc3e89ab14f55bda6600b207c355b028f8eaabe69b817a4c4621aba"
+url = "https://github.com/argoproj/argo-cd/releases/download/v3.5.5/argocd-linux-amd64"
+url_api = "https://api.github.com/repos/argoproj/argo-cd/releases/assets/633519800"
 
 [tools."aqua:argoproj/argo-cd"."platforms.linux-x64".provenance.slsa]
-url = "https://github.com/argoproj/argo-cd/releases/download/v2.14.1/argocd-cli.intoto.jsonl"
+url = "https://github.com/argoproj/argo-cd/releases/download/v3.5.5/argocd-cli.intoto.jsonl"
 
 [tools."aqua:argoproj/argo-cd"."platforms.linux-x64-musl"]
-checksum = "sha256:3df8a0f614fac04624e591d0d232aae17d3cf0426c055dfff6ded6b79cf480a0"
-url = "https://github.com/argoproj/argo-cd/releases/download/v2.14.1/argocd-linux-amd64"
-url_api = "https://api.github.com/repos/argoproj/argo-cd/releases/assets/225984256"
+checksum = "sha256:c3ddfa606fc3e89ab14f55bda6600b207c355b028f8eaabe69b817a4c4621aba"
+url = "https://github.com/argoproj/argo-cd/releases/download/v3.5.5/argocd-linux-amd64"
+url_api = "https://api.github.com/repos/argoproj/argo-cd/releases/assets/633519800"
 
 [tools."aqua:argoproj/argo-cd"."platforms.linux-x64-musl".provenance.slsa]
-url = "https://github.com/argoproj/argo-cd/releases/download/v2.14.1/argocd-cli.intoto.jsonl"
+url = "https://github.com/argoproj/argo-cd/releases/download/v3.5.5/argocd-cli.intoto.jsonl"
 
 [tools."aqua:argoproj/argo-cd"."platforms.macos-arm64"]
-checksum = "sha256:8cd7fbc8a8abe327069ae26a0022f76cd75af6aa71f21e0f42fb077f320f6c92"
-url = "https://github.com/argoproj/argo-cd/releases/download/v2.14.1/argocd-darwin-arm64"
-url_api = "https://api.github.com/repos/argoproj/argo-cd/releases/assets/225984247"
+checksum = "sha256:e1957a758d727f6e3efcdef44209f6bc0c41b98a77057eec9bb5cac5dbd0667f"
+url = "https://github.com/argoproj/argo-cd/releases/download/v3.5.5/argocd-darwin-arm64"
+url_api = "https://api.github.com/repos/argoproj/argo-cd/releases/assets/633520286"
 
 [tools."aqua:argoproj/argo-cd"."platforms.macos-arm64".provenance.slsa]
-url = "https://github.com/argoproj/argo-cd/releases/download/v2.14.1/argocd-cli.intoto.jsonl"
+url = "https://github.com/argoproj/argo-cd/releases/download/v3.5.5/argocd-cli.intoto.jsonl"
 
 [tools."aqua:argoproj/argo-cd"."platforms.macos-x64"]
-checksum = "sha256:8c702a60a46b65fbf8dd2dc1eacdba4a1acbe7452e97204dc02e7e6750b0c433"
-url = "https://github.com/argoproj/argo-cd/releases/download/v2.14.1/argocd-darwin-amd64"
-url_api = "https://api.github.com/repos/argoproj/argo-cd/releases/assets/225984245"
+checksum = "sha256:5ecec70354a79fe206f3b677c8784bd4f3e1d60ec8e7d794e1b84a4ff54935d1"
+url = "https://github.com/argoproj/argo-cd/releases/download/v3.5.5/argocd-darwin-amd64"
+url_api = "https://api.github.com/repos/argoproj/argo-cd/releases/assets/633520276"
 
 [tools."aqua:argoproj/argo-cd"."platforms.macos-x64".provenance.slsa]
-url = "https://github.com/argoproj/argo-cd/releases/download/v2.14.1/argocd-cli.intoto.jsonl"
+url = "https://github.com/argoproj/argo-cd/releases/download/v3.5.5/argocd-cli.intoto.jsonl"
 
 [tools."aqua:argoproj/argo-cd"."platforms.windows-x64"]
-checksum = "sha256:47b9b55384705ccf98387d0e41f555419fadc6b4a13ab9b4c48575c9a126e1ee"
-url = "https://github.com/argoproj/argo-cd/releases/download/v2.14.1/argocd-windows-amd64.exe"
-url_api = "https://api.github.com/repos/argoproj/argo-cd/releases/assets/225984248"
+checksum = "sha256:4b441aea390ff8526d69ccafa4e8b22d8b4701ae6612fbbed9a8095d6a914a2c"
+url = "https://github.com/argoproj/argo-cd/releases/download/v3.5.5/argocd-windows-amd64.exe"
+url_api = "https://api.github.com/repos/argoproj/argo-cd/releases/assets/633519799"
 
 [tools."aqua:argoproj/argo-cd"."platforms.windows-x64".provenance.slsa]
-url = "https://github.com/argoproj/argo-cd/releases/download/v2.14.1/argocd-cli.intoto.jsonl"
+url = "https://github.com/argoproj/argo-cd/releases/download/v3.5.5/argocd-cli.intoto.jsonl"
 
 [[tools."aqua:bats-core/bats-core"]]
 version = "1.14.0"
@@ -344,45 +344,6 @@ url = "https://get.helm.sh/helm-v3.21.4-darwin-amd64.tar.gz"
 checksum = "sha256:cc9e4589d6f459a522eefc56b15636dd6e949f103de63bfb944f38d898609457"
 url = "https://get.helm.sh/helm-v3.21.4-windows-amd64.tar.gz"
 
-[[tools."aqua:istio/istio/istioctl"]]
-version = "1.25.0"
-backend = "aqua:istio/istio/istioctl"
-
-[tools."aqua:istio/istio/istioctl"."platforms.linux-arm64"]
-checksum = "sha256:72ab1f8b051fccf8bbc61473895d60de6bda7cdc4cfb01b4a95742069831c178"
-url = "https://github.com/istio/istio/releases/download/1.25.0/istioctl-1.25.0-linux-arm64.tar.gz"
-url_api = "https://api.github.com/repos/istio/istio/releases/assets/234324983"
-
-[tools."aqua:istio/istio/istioctl"."platforms.linux-arm64-musl"]
-checksum = "sha256:72ab1f8b051fccf8bbc61473895d60de6bda7cdc4cfb01b4a95742069831c178"
-url = "https://github.com/istio/istio/releases/download/1.25.0/istioctl-1.25.0-linux-arm64.tar.gz"
-url_api = "https://api.github.com/repos/istio/istio/releases/assets/234324983"
-
-[tools."aqua:istio/istio/istioctl"."platforms.linux-x64"]
-checksum = "sha256:2b4aaf4bd815d86eb11cea44ce1e3dc2e405569104a9d6ac35ee265f036561ec"
-url = "https://github.com/istio/istio/releases/download/1.25.0/istioctl-1.25.0-linux-amd64.tar.gz"
-url_api = "https://api.github.com/repos/istio/istio/releases/assets/234324978"
-
-[tools."aqua:istio/istio/istioctl"."platforms.linux-x64-musl"]
-checksum = "sha256:2b4aaf4bd815d86eb11cea44ce1e3dc2e405569104a9d6ac35ee265f036561ec"
-url = "https://github.com/istio/istio/releases/download/1.25.0/istioctl-1.25.0-linux-amd64.tar.gz"
-url_api = "https://api.github.com/repos/istio/istio/releases/assets/234324978"
-
-[tools."aqua:istio/istio/istioctl"."platforms.macos-arm64"]
-checksum = "sha256:66dbfca82d7958e4f9bf9244cd4d9b3932eefe452883e41ed5d5f17e076f118c"
-url = "https://github.com/istio/istio/releases/download/1.25.0/istioctl-1.25.0-osx-arm64.tar.gz"
-url_api = "https://api.github.com/repos/istio/istio/releases/assets/234325005"
-
-[tools."aqua:istio/istio/istioctl"."platforms.macos-x64"]
-checksum = "sha256:25c5fa91f75399cd3b83e107c7d0c4f50434ef209cc6bf46d40855969fb98896"
-url = "https://github.com/istio/istio/releases/download/1.25.0/istioctl-1.25.0-osx.tar.gz"
-url_api = "https://api.github.com/repos/istio/istio/releases/assets/234325010"
-
-[tools."aqua:istio/istio/istioctl"."platforms.windows-x64"]
-checksum = "sha256:45d18129cdf8f02281a58602edfea21a222b65ebcea3f2737f579a366a00f690"
-url = "https://github.com/istio/istio/releases/download/1.25.0/istioctl-1.25.0-win.zip"
-url_api = "https://api.github.com/repos/istio/istio/releases/assets/234325025"
-
 [[tools."aqua:k3d-io/k3d"]]
 version = "5.9.0"
 backend = "aqua:k3d-io/k3d"
@@ -423,36 +384,36 @@ url = "https://github.com/k3d-io/k3d/releases/download/v5.9.0/k3d-windows-amd64.
 url_api = "https://api.github.com/repos/k3d-io/k3d/releases/assets/436305724"
 
 [[tools."aqua:kubernetes/kubernetes/kubectl"]]
-version = "1.31.0"
+version = "1.36.6"
 backend = "aqua:kubernetes/kubernetes/kubectl"
 
 [tools."aqua:kubernetes/kubernetes/kubectl"."platforms.linux-arm64"]
-checksum = "sha256:f42832db7d77897514639c6df38214a6d8ae1262ee34943364ec1ffaee6c009c"
-url = "https://dl.k8s.io/v1.31.0/bin/linux/arm64/kubectl"
+checksum = "sha256:35507ef408c3d38849e5d3203e18f8e861db822aa664101a9ced0869edd06046"
+url = "https://dl.k8s.io/v1.36.6/bin/linux/arm64/kubectl"
 
 [tools."aqua:kubernetes/kubernetes/kubectl"."platforms.linux-arm64-musl"]
-checksum = "sha256:f42832db7d77897514639c6df38214a6d8ae1262ee34943364ec1ffaee6c009c"
-url = "https://dl.k8s.io/v1.31.0/bin/linux/arm64/kubectl"
+checksum = "sha256:35507ef408c3d38849e5d3203e18f8e861db822aa664101a9ced0869edd06046"
+url = "https://dl.k8s.io/v1.36.6/bin/linux/arm64/kubectl"
 
 [tools."aqua:kubernetes/kubernetes/kubectl"."platforms.linux-x64"]
-checksum = "sha256:7c27adc64a84d1c0cc3dcf7bf4b6e916cc00f3f576a2dbac51b318d926032437"
-url = "https://dl.k8s.io/v1.31.0/bin/linux/amd64/kubectl"
+checksum = "sha256:29818b6729dc9262b692307470d0558d027725e738be5dd47c760261868a2634"
+url = "https://dl.k8s.io/v1.36.6/bin/linux/amd64/kubectl"
 
 [tools."aqua:kubernetes/kubernetes/kubectl"."platforms.linux-x64-musl"]
-checksum = "sha256:7c27adc64a84d1c0cc3dcf7bf4b6e916cc00f3f576a2dbac51b318d926032437"
-url = "https://dl.k8s.io/v1.31.0/bin/linux/amd64/kubectl"
+checksum = "sha256:29818b6729dc9262b692307470d0558d027725e738be5dd47c760261868a2634"
+url = "https://dl.k8s.io/v1.36.6/bin/linux/amd64/kubectl"
 
 [tools."aqua:kubernetes/kubernetes/kubectl"."platforms.macos-arm64"]
-checksum = "sha256:b7472df17a885574ed7273947a8a274c156357db21b981208e8e109b9ed4022d"
-url = "https://dl.k8s.io/v1.31.0/bin/darwin/arm64/kubectl"
+checksum = "sha256:1cf735c3d35ccfec28d0618784cb06a4614d2c42aade28b6be0eab76a2ffb623"
+url = "https://dl.k8s.io/v1.36.6/bin/darwin/arm64/kubectl"
 
 [tools."aqua:kubernetes/kubernetes/kubectl"."platforms.macos-x64"]
-checksum = "sha256:fb6e07a69acc4e16885eda55b524c13b84bfbcf78cfac8d6c378d2bad321e105"
-url = "https://dl.k8s.io/v1.31.0/bin/darwin/amd64/kubectl"
+checksum = "sha256:2e22d382f2423c88d9d076246f860bb3d5c743dd279ca63e113474bb88382426"
+url = "https://dl.k8s.io/v1.36.6/bin/darwin/amd64/kubectl"
 
 [tools."aqua:kubernetes/kubernetes/kubectl"."platforms.windows-x64"]
-checksum = "sha256:a618de26c86421a394de7041f9d0a87752dd4e555894d2278421cf12097fa531"
-url = "https://dl.k8s.io/v1.31.0/bin/windows/amd64/kubectl.exe"
+checksum = "sha256:2bc0fbea066016c62cfef307108c303c2f796420d4a5dfc844de6e25d4bc47e0"
+url = "https://dl.k8s.io/v1.36.6/bin/windows/amd64/kubectl.exe"
 
 [[tools."aqua:mikefarah/yq"]]
 version = "4.53.3"
@@ -471,7 +432,7 @@ url_api = "https://api.github.com/repos/mikefarah/yq/releases/assets/440146727"
 provenance = "cosign"
 
 [tools."aqua:mikefarah/yq"."platforms.linux-x64"]
-checksum = "sha512:2148f058b3d9be6348c7f261f504e53c52ffc4addccc9659a82866e73bca0ac62f9443d146932c547efe54748700ac5a1633d9aff01ba5605eeddbf58ff880b5"
+checksum = "sha256:fa52a4e758c63d38299163fbdd1edfb4c4963247918bf9c1c5d31d84789eded4"
 url = "https://github.com/mikefarah/yq/releases/download/v4.53.3/yq_linux_amd64"
 url_api = "https://api.github.com/repos/mikefarah/yq/releases/assets/440146735"
 provenance = "cosign"

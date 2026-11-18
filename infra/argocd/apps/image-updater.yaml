@@ -1,0 +1,29 @@
+# Image Updater configuration for the register Application. Image Updater
+# follows the digest of the main tag in GHCR and commits each new digest to
+# this repository, so git records every image deployed.
+apiVersion: argocd-image-updater.argoproj.io/v1alpha1
+kind: ImageUpdater
+metadata:
+  name: register
+  namespace: argocd
+spec:
+  applicationRefs:
+    - namePattern: "register"
+      images:
+        - alias: "app"
+          # Replace <org>/<image> with the actual GHCR path.
+          imageName: "ghcr.io/<org>/<image>:main"
+          commonUpdateSettings:
+            # digest tracks the tag's digest, so a reused tag cannot roll the
+            # deployment back without a commit.
+            updateStrategy: "digest"
+            # References the ghcr-image-updater Secret created at bootstrap.
+            pullSecret: "secret:argocd/ghcr-image-updater#password"
+          manifestTargets:
+            helm:
+              name: "image.repository"
+              tag: "image.tag"
+  writeBackConfig:
+    method: "git"
+    gitConfig:
+      branch: "main"

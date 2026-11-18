@@ -32,9 +32,9 @@ lockfile = true
 
 # kubectl — T4 (dev machine). Vendor: Kubernetes / CNCF — https://github.com/kubernetes/kubernetes
 # Backend aqua:kubernetes/kubernetes/kubectl → official dl.k8s.io binaries with checksums.
-# Pinned to v1.31.0 to stay within ±1 minor of the k3s the cluster runs (v1.30).
-# Cooldown elapsed: 2024-08-13 → adopted 2026-08-24 (741 days ≥ 7, T4). Approved: ADR-INFRA-012 §3/§4. Reviewed: 2026-08-24
-"aqua:kubernetes/kubernetes/kubectl" = "1.31.0"
+# Pinned to v1.36.6 to stay within ±1 minor of the k3s the cluster runs (v1.36).
+# Cooldown elapsed: 2026-10-28 → adopted 2026-11-17 (20 days ≥ 7, T4). Approved: ADR-INFRA-012 §3/§4. Reviewed: 2026-11-17
+"aqua:kubernetes/kubernetes/kubectl" = "1.36.6"
 
 # helm — T4 (dev machine). Vendor: Helm / CNCF — https://github.com/helm/helm
 # Backend aqua:helm/helm → Helm's official checksummed releases. Held on the 3.x
@@ -49,16 +49,10 @@ lockfile = true
 
 # cilium-cli — T4 (dev machine); provides the `cilium` binary. Vendor: Cilium / CNCF — https://github.com/cilium/cilium-cli
 # Backend aqua:cilium/cilium-cli → official checksummed releases. The CLI version
-# is independent of the Cilium chart (1.17.0) it installs via `cilium install --version`.
+# is independent of the Cilium chart (1.20.4), which Terraform installs; the CLI
+# reads its state (`cilium status`).
 # Cooldown elapsed: 2026-07-28 → adopted 2026-08-24 (27 days ≥ 7, T4). Approved: ADR-INFRA-012 §3/§4. Reviewed: 2026-08-24
 "aqua:cilium/cilium-cli" = "0.19.7"
-
-# istioctl — T4 (dev machine). Vendor: Istio / CNCF — https://github.com/istio/istio
-# Backend aqua:istio/istio/istioctl → official checksummed releases. istioctl's
-# version determines the Istio control-plane version it installs, so it matches
-# the Istio platform chart (1.25.0).
-# Cooldown elapsed: 2025-03-04 → adopted 2026-08-24 (538 days ≥ 7, T4). Approved: ADR-INFRA-012 §3/§4. Reviewed: 2026-08-24
-"aqua:istio/istio/istioctl" = "1.25.0"
 
 # sops — T4 (dev machine). Vendor: getsops / CNCF — https://github.com/getsops/sops
 # Backend aqua:getsops/sops → official checksummed releases.
@@ -80,10 +74,10 @@ lockfile = true
 "github:str4d/age-plugin-yubikey" = "0.5.0"
 
 # argocd — T4 (dev machine); the CLI used during bootstrap. Vendor: Argo Project / CNCF — https://github.com/argoproj/argo-cd
-# Backend aqua:argoproj/argo-cd → official checksummed releases. Pinned to v2.14.1
-# to match the ArgoCD server the argo-cd Helm chart 7.8.0 installs (appVersion v2.14.1).
-# Cooldown elapsed: 2025-02-03 → adopted 2026-08-24 (567 days ≥ 7, T4). Approved: ADR-INFRA-012 §3/§4. Reviewed: 2026-08-24
-"aqua:argoproj/argo-cd" = "2.14.1"
+# Backend aqua:argoproj/argo-cd → official checksummed releases. Pinned to v3.5.5
+# to match the ArgoCD server the argo-cd Helm chart 10.10.5 installs (appVersion v3.5.5).
+# Cooldown elapsed: 2026-10-12 → adopted 2026-11-17 (36 days ≥ 7, T4). Approved: ADR-INFRA-012 §3/§4. Reviewed: 2026-11-17
+"aqua:argoproj/argo-cd" = "3.5.5"
 
 # ── Test-suite tools ──────────────────────────────────────────────────────────
 # These drive tests/run-regression.sh and the spicedb-provision scripts. They run

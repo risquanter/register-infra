@@ -8,7 +8,12 @@ metadata:
     #   0 namespaces → 1 kyverno → 2 postgresql
     #   → 3 keycloak/spicedb/opa/mesh-policy → 4 register/irmin/frontend
     # Wave 0: namespaces must exist — WITH PSS labels and LimitRange — before
-    # any other app syncs. This is why every other app sets CreateNamespace=false.
+    # any other app syncs. ArgoCD's Application health check, set in the
+    # platform module's ArgoCD release, makes the root Application wait for
+    # this wave. Every other app sets CreateNamespace=false, so a namespace
+    # ArgoCD creates is never unlabelled. register and opa-system exist bare
+    # from the platform module until this chart labels them, and
+    # pod-security.bats checks the labels.
     argocd.argoproj.io/sync-wave: "0"
 spec:
   project: platform

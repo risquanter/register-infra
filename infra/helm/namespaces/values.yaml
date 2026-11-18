@@ -1,43 +1,43 @@
 namespaces:
   # argocd — GitOps controller namespace.
   #
-  # ArgoCD is a high-value target: it holds the SOPS age private key,
-  # GitHub PAT, and its repo-server executes arbitrary code (Helm template
-  # rendering, Kustomize, plugins). The application-controller has
-  # cluster-wide RBAC. Leaving it outside the mesh is an unacceptable gap.
-  #
-  # meshEnroll: true — ztunnel wraps all ArgoCD internal pod-to-pod traffic
-  # (server ↔ repo-server ↔ controller) in mTLS. This is the PERSISTENT
-  # half of the fix. The namespace chart applies this label declaratively;
-  # ArgoCD self-heal prevents drift.
-  #
-  # BOOTSTRAP TIMING: the argocd namespace is created by helm install
-  # --create-namespace BEFORE ArgoCD or this chart exists. Between install
-  # and the first namespace chart sync (~60 s), the namespace has no ambient
-  # label. The bootstrap docs include a kubectl label command to close that
-  # window. Once this chart syncs, the label is under GitOps governance.
-  #
   # Pod Security: baseline — ArgoCD containers need some capabilities that
   # restricted prohibits (e.g. repo-server may exec git).
   - name: argocd
-    meshEnroll: true
     podSecurity:
       enforce: baseline
       audit: restricted
       warn: restricted
 
-  # register — application namespace, enrolled in Istio ambient mesh
+  # register — application namespace
   # Pod Security: restricted (no privilege escalation, no root, read-only root FS)
+  # Envoy Gateway watches this namespace: local.watched_namespaces in
+  # infra/terraform/modules/platform/main.tf names it, and Terraform applies that list.
   - name: register
-    meshEnroll: true
     podSecurity:
       enforce: restricted
       audit: restricted
       warn: restricted
     # LimitRange: default resource requests/limits for pods without explicit specs.
     # These are soft guardrails — pods that declare their own resources override them.
-    # TODO: migrate to ResourceQuota for hard namespace-level caps once resource
-    # usage is understood via kubectl top (see docs/TODO.md § Phase 3).
+    # A ResourceQuota would set hard namespace-level caps; none is set until
+    # resource usage is measured with kubectl top.
+    limitRange:
+      defaultCpu: 500m
+      defaultMemory: 512Mi
+      defaultRequestCpu: 100m
+      defaultRequestMemory: 128Mi
+
+  # opa-system — OPA, which answers the edge proxy's external-authorization
+  # call. Apart from the application so that what deploys the application
+  # cannot change the policy (ADR-INFRA-002 §4).
+  # Envoy Gateway watches this namespace: local.watched_namespaces in
+  # infra/terraform/modules/platform/main.tf names it, and Terraform applies that list.
+  - name: opa-system
+    podSecurity:
+      enforce: restricted
+      audit: restricted
+      warn: restricted
     limitRange:
       defaultCpu: 500m
       defaultMemory: 512Mi
@@ -46,61 +46,38 @@ namespaces:
 
   # infra — infrastructure services (PostgreSQL, Keycloak).
   #
-  # meshEnroll: true — ztunnel intercepts app→postgres and app→keycloak traffic
-  # and wraps it in mTLS (HBONE). No application or chart changes needed:
-  # ambient mode is transparent to the workload.
-  #
-  # TEST after enabling: verify postgres and keycloak pods stay healthy:
-  #   kubectl -n infra get pods -w
-  #   kubectl -n infra get events --sort-by=.lastTimestamp | tail -20
-  #
-  # ROLLBACK if probes trip: either set meshEnroll: false and redeploy, OR
-  # uncomment probeExcludePorts below to exclude specific ports from ztunnel.
-  # A ready-to-use override file exists at:
-  #   infra/helm/namespaces/values-infra-no-mesh.yaml
-  # Apply it with: helm upgrade namespaces ./infra/helm/namespaces -f values-infra-no-mesh.yaml
-  #
   # Pod Security: baseline (bitnami DB containers need limited capabilities)
   - name: infra
-    meshEnroll: true
     podSecurity:
       enforce: baseline
       audit: restricted
       warn: restricted
-    # probeExcludePorts: "5432,8080"   # uncomment if liveness probes fail post-enrolment
     limitRange:
       defaultCpu: 500m
       defaultMemory: 512Mi
       defaultRequestCpu: 100m
       defaultRequestMemory: 128Mi
 
+  # envoy-gateway-system — the Envoy Gateway controller. Helm creates the
+  # namespace at install; this entry adds the Pod Security labels, and ArgoCD
+  # then keeps them.
+  - name: envoy-gateway-system
+    podSecurity:
+      enforce: restricted
+      audit: restricted
+      warn: restricted
+
+  # cert-manager — the certificate controller. Helm creates the namespace at
+  # install; this entry adds the Pod Security labels, and ArgoCD then keeps them.
+  - name: cert-manager
+    podSecurity:
+      enforce: restricted
+      audit: restricted
+      warn: restricted
+
   # observability — metrics, tracing, logging
   - name: observability
-    meshEnroll: false
     podSecurity:
       enforce: baseline
       audit: baseline
       warn: restricted
-
-  # kyverno — admission controller namespace.
-  #
-  # Kyverno is deployed via upstream Helm chart (ADR-INFRA-008). The namespace
-  # was previously created by ArgoCD's CreateNamespace=true, which bypasses
-  # PSS labels and LimitRange. Managing it here ensures consistent governance.
-  #
-  # Pod Security: baseline — Kyverno containers need capabilities that
-  # restricted prohibits (e.g. webhook TLS cert generation).
-  # meshEnroll: false — Kyverno operates at the Kubernetes API layer
-  # (admission webhooks), not at the network data plane. Enrolling it in
-  # the mesh adds latency to every admission request with no security benefit.
-  - name: kyverno
-    meshEnroll: false
-    podSecurity:
-      enforce: baseline
-      audit: restricted
-      warn: restricted
-    limitRange:
-      defaultCpu: 500m
-      defaultMemory: 512Mi
-      defaultRequestCpu: 100m
-      defaultRequestMemory: 128Mi

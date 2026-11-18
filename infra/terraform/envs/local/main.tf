@@ -2,11 +2,10 @@
 #
 # Creates a local k3d cluster (and, for point 1, a local image registry) by
 # wrapping the k3d CLI, writes a kubeconfig, then installs the shared platform
-# module into it. The end state is identical to the by-hand MANUAL-BOOTSTRAP.md
-# path: a Platform Ready cluster.
+# module into it. The end state is a Platform Ready cluster.
 #
-# Prerequisites on the operator machine: Docker running, and the k3d and helm
-# CLIs installed (see docs/MANUAL-BOOTSTRAP.md § prerequisites).
+# Prerequisites on the operator machine: Docker running, and the k3d, helm and
+# kubectl CLIs installed.
 
 locals {
   kubeconfig_path = "${path.root}/kubeconfig.yaml"
@@ -41,10 +40,11 @@ resource "null_resource" "registry" {
 
 # The --k3s-arg flags disable the k3s components that purpose-built replacements
 # supersede: flannel (Cilium is the CNI), the k3s network-policy controller
-# (Cilium enforces NetworkPolicy), and traefik (Istio handles ingress). kube-proxy
-# and servicelb stay enabled. k3d has no --secrets-encryption equivalent; that is
-# the only at-rest difference from the Hetzner env (data lives in a local Docker
-# container). See docs/GITOPS-ROLLOUT.md § Platform Ready.
+# (Cilium enforces NetworkPolicy), traefik (Envoy Gateway handles ingress) and
+# kube-proxy (Cilium replaces it, ADR-INFRA-018 §5). servicelb stays enabled and
+# assigns the LoadBalancer address. k3d has no --secrets-encryption equivalent;
+# that is the only at-rest difference from the Hetzner env (data lives in a
+# local Docker container).
 resource "null_resource" "cluster" {
   depends_on = [null_resource.registry]
 
@@ -62,6 +62,7 @@ resource "null_resource" "cluster" {
         --k3s-arg "--flannel-backend=none@server:0" \
         --k3s-arg "--disable-network-policy@server:0" \
         --k3s-arg "--disable=traefik@server:0" \
+        --k3s-arg "--disable-kube-proxy@server:0" \
         --port "8443:443@loadbalancer" \
         --port "8080:80@loadbalancer" \
         --wait
@@ -80,7 +81,7 @@ resource "null_resource" "cluster" {
 # ── Helm provider — targets the k3d cluster created above ────────────────────
 
 provider "helm" {
-  kubernetes {
+  kubernetes = {
     config_path = local.kubeconfig_path
   }
 }
@@ -92,7 +93,10 @@ module "platform" {
   depends_on = [null_resource.cluster]
 
   cilium_version               = var.cilium_version
-  istio_version                = var.istio_version
+  envoy_gateway_version        = var.envoy_gateway_version
+  k8s_api_host                 = "127.0.0.1"
+  kubeconfig_path              = local.kubeconfig_path
+  cluster_id                   = null_resource.cluster.id
   cert_manager_version         = var.cert_manager_version
   argocd_version               = var.argocd_version
   argocd_image_updater_version = var.argocd_image_updater_version

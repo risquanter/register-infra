@@ -25,11 +25,19 @@ write_files:
       flannel-backend: "none"
       # Disable k3s's built-in network policy controller — Cilium handles NetworkPolicy.
       disable-network-policy: true
+      # Disable k3s's kube-proxy — Cilium replaces it (ADR-INFRA-018 §5).
+      disable-kube-proxy: true
 
 runcmd:
   # Install k3s. /etc/rancher/k3s/config.yaml is read automatically.
-  # Version is injected by Terraform templatefile().
+  # The version and the installer's SHA-256 are injected by Terraform
+  # templatefile(). The installer is install.sh from the k3s repository at the
+  # pinned release tag, checked against its SHA-256 before it runs
+  # (ADR-INFRA-012 §3).
   - |
-    curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="${k3s_version}" sh -
+    set -eu
+    curl -sfL "https://raw.githubusercontent.com/k3s-io/k3s/${k3s_version}/install.sh" -o /root/k3s-install.sh
+    echo "${k3s_install_sha256}  /root/k3s-install.sh" | sha256sum -c -
+    INSTALL_K3S_VERSION="${k3s_version}" sh /root/k3s-install.sh
   # Verify secret encryption is active before Terraform proceeds to install Helm charts.
   - k3s secrets-encrypt status

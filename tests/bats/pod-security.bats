@@ -250,3 +250,17 @@ pod_specs() {
     kubectl -n infra get limitrange -o name 2>/dev/null | grep -q "limitrange" || \
         skip "no LimitRange found — may not be deployed yet"
 }
+
+# The platform module creates register and opa-system without labels, and the
+# namespaces chart labels them, so these two fail rather than skip.
+@test "5.3 register, opa-system and envoy-gateway-system enforce the restricted Pod Security level" {
+    local ns level
+    for ns in register opa-system envoy-gateway-system; do
+        level=$(kubectl get namespace "$ns" -o jsonpath='{.metadata.labels.pod-security\.kubernetes\.io/enforce}')
+        [ "$level" = "restricted" ] || { echo "$ns enforces '${level}'" >&2; false; }
+    done
+}
+
+@test "5.4 LimitRange exists in opa-system namespace" {
+    kubectl -n opa-system get limitrange default-limits -o name
+}
