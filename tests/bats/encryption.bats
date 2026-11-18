@@ -2,9 +2,9 @@
 # ──────────────────────────────────────────────────────────────────────────────
 # Regression tests: encryption and datapath of the cluster network
 #
-# Cilium encrypts traffic between nodes with WireGuard, and replaces kube-proxy
-# (ADR-INFRA-018). Traffic between two pods on one node is not encrypted by
-# this layer.
+# Cilium replaces kube-proxy, and its WireGuard setting is on (ADR-INFRA-018).
+# WireGuard encrypts only traffic between nodes. The cluster has one node, so
+# it encrypts no connection and is not a security control.
 #
 # Prerequisites: kubectl configured against a live cluster.
 #
@@ -16,7 +16,7 @@ cilium_dbg() {
     kubectl -n kube-system exec ds/cilium -c cilium-agent -- cilium-dbg "$@" 2>/dev/null
 }
 
-@test "1.1 Cilium encrypts node-to-node traffic with WireGuard (check V-8)" {
+@test "1.1 Cilium's WireGuard setting is on (check V-8)" {
     cilium_dbg encrypt status | grep -q 'Encryption: *Wireguard'
 }
 

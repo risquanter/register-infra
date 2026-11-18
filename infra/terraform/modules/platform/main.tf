@@ -53,7 +53,9 @@ resource "helm_release" "cilium" {
   set = [
     # Cilium is the only CNI plugin on the node.
     { name = "cni.exclusive", value = "true" },
-    # Node-to-node encryption (ADR-INFRA-018 §5).
+    # WireGuard encrypts only traffic between nodes. The cluster has one node,
+    # so it encrypts no connection and is not a security control
+    # (ADR-INFRA-018 §5).
     { name = "encryption.enabled", value = "true" },
     { name = "encryption.type", value = "wireguard" },
     # Cilium replaces kube-proxy (ADR-INFRA-018 §5).
