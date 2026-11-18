@@ -99,7 +99,7 @@ spec:
 
 ### 4. PeerAuthentication STRICT Per Namespace
 
-> **Superseded by ADR-INFRA-018 §4 and §5.** No PeerAuthentication exists. Kubelet health probes reach pods from the node, not from `169.254.7.127`, and need no rule of their own. Cilium WireGuard encrypts pod traffic between nodes.
+> **Superseded by ADR-INFRA-018 §4 and §5.** No PeerAuthentication exists. Kubelet health probes reach pods from the node, not from `169.254.7.127`, and need no rule of their own. Mutual TLS between the endpoints of each connection replaces the mesh's encryption and caller identity.
 
 Every namespace containing application workloads must have PeerAuthentication STRICT. This ensures ztunnel rejects any connection from a process without a valid SPIFFE certificate.
 

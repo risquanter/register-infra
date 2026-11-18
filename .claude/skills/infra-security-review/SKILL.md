@@ -263,11 +263,6 @@ deviation silently breaks the entire identity model.*
   port 10443 only (`tests/conftest/policy/ciliumnetworkpolicy.rego` fails
   otherwise). → **MUST-FIX** if any other policy admits `world`.
 
-- **Is traffic between nodes encrypted?**
-  Cilium WireGuard (`encryption.type: wireguard`) encrypts pod traffic between
-  nodes. It does not encrypt two pods on one node. → **MUST-FIX** if the
-  Cilium release turns encryption off.
-
 - **Is network reachability to management or diagnostic ports restricted to
   the cluster's internal network?**
   Management interfaces (identity provider admin console, policy engine
@@ -625,17 +620,17 @@ deviation silently breaks the entire identity model.*
 
 *OWASP OT10 2021 A02 (Cryptographic Failures) · OWASP Crypto*
 
-- **Are TLS connections to sensitive services (databases, identity providers,
-  authorization stores) using TLS with certificate verification — or
-  explicitly documented as relying on network-layer encryption?**
-  Application-level TLS with `sslmode=disable` or `verify=false` creates an
-  implicit dependency: Cilium WireGuard encrypts only between nodes, so two
-  pods on one node exchange plaintext, and a change of network layer removes
-  the encryption with no error. Every such setting must have an explicit
-  comment stating what encrypts the hop and where it does not.
-  → **MUST-FIX** if plaintext connection settings exist without that comment;
-  **NOTE** with the comment present is acceptable but should be tracked for
-  hardening.
+- **Do connections to sensitive services (databases, identity providers,
+  authorization stores) use mutual TLS, with each end checking the other's
+  certificate wherever the server software can check a client certificate?**
+  No network layer encrypts pod-to-pod traffic. The cluster runs on one node,
+  and Cilium WireGuard encrypts only traffic between nodes. A setting such as
+  `sslmode=disable` or `verify=false` therefore sends the connection in
+  plaintext on the pod network. Every such setting must have a comment stating
+  that the hop is unencrypted.
+  → **MUST-FIX** if a plaintext connection setting has no such comment;
+  **NOTE** with the comment present, tracked until the connection uses mutual
+  TLS.
 
 - **Are JWT algorithms explicitly configured to reject `none` and weak
   algorithms (HS256 with a shared secret)?**

@@ -27,7 +27,7 @@ records the traps that live between them.
 | Filter order (ext_authz after rbac) | `EnvoyProxy` `filterOrder`, referenced from the Gateway | Envoy Gateway's default order |
 | Coarse authorization gate | OPA ext_authz (`allow.rego`), called from the `SecurityPolicy` `extAuth` | Application service layer |
 | Pod-to-pod reachability | Cilium-enforced NetworkPolicy on the container port | A tunnel port rule |
-| Node-to-node encryption | Cilium WireGuard | Application code alone |
+| Pod-to-pod encryption and caller identity | Mutual TLS checked by both endpoints; one-way TLS plus the existing credential where the server cannot check a client certificate | Cilium WireGuard, which encrypts only between nodes and so nothing on one node |
 | Fine-grained authorization | SpiceDB via app `AuthorizationService.check()` | OPA policy |
 | SpiceDB tuple writes | `zed` CLI / K.6 provisioning job | Application runtime |
 | Credential delivery | SOPS-encrypted Secret, per namespace | Plain Secret, env inline value |
@@ -61,7 +61,7 @@ records the traps that live between them.
 | OPA in `opa-system`: its own default-deny, DNS egress, port 9191 admitted from the edge proxy pods; a `ReferenceGrant` there for the SecurityPolicies in `register`; `opa-system` in Envoy Gateway's watch list | `infra/k8s/network-policy/opa-system.yaml`, `infra/k8s/gateway/referencegrant.yaml`, the platform module's Envoy Gateway release | ADR-INFRA-002 §4, ADR-INFRA-018 §3 |
 | HTTPS-only Gateway on :443, cert from a cert-manager ClusterIssuer | External ingress (`infra/k8s/gateway/gateway.yaml`) | ADR-INFRA-013 §2 |
 | `world` ingress allow scoped to the proxy pods (`gateway.envoyproxy.io/owning-gateway-name: register-ingress`) on container port 10443 only | The single public front door under default-deny | ADR-INFRA-013 §3 |
-| Cilium `kubeProxyReplacement: true`, k3s without kube-proxy, `encryption.type: wireguard` | The platform module's Cilium release | ADR-INFRA-013 §1, ADR-INFRA-018 §5 |
+| Cilium `kubeProxyReplacement: true`, k3s without kube-proxy | The platform module's Cilium release | ADR-INFRA-013 §1, ADR-INFRA-018 §5 |
 | `destination.server: https://kubernetes.default.svc` | Every ArgoCD Application | ADR-INFRA-014 §1 |
 | One SpiceDB preshared key per calling component, per-namespace secret | SpiceDB consumers (register app, runner) | ADR-INFRA-015 §1 |
 

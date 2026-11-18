@@ -2,7 +2,7 @@
 
 **Status:** Accepted (awaiting implementation)
 **Date:** 2026-11-15
-**Tags:** envoy-gateway, gateway-api, cilium, network-policy, wireguard, identity, ext-authz
+**Tags:** envoy-gateway, gateway-api, cilium, network-policy, mtls, identity, ext-authz
 
 ---
 
@@ -12,7 +12,7 @@
 - A network rule can only enforce a port it can see. A tunnel that carries every pod-to-pod connection on one port hides the application ports from the CNI, and per-service port rules then document intent without enforcing it.
 - Identity headers are trusted downstream (ADR-INFRA-009). A header a client sent must be removed before any filter reads headers, and the claims of a validated token are the only source that may write them.
 - An authorization call that runs before token validation sees no identity. Filter order is a security property, not a performance setting.
-- Pod-to-pod traffic between nodes crosses a network the cluster does not control, and needs encryption that does not depend on each application configuring TLS.
+- Without the mesh, nothing encrypts a pod-to-pod connection or proves which workload is calling. The cluster runs on one node, so encryption between nodes protects no connection.
 
 ---
 
@@ -79,9 +79,13 @@ The register server trusts the identity headers it receives, so its port 8090 is
 
 The one `world` ingress rule selects the proxy pods and admits their HTTPS container port. Envoy Gateway serves a listener below 1024 from a container port 10000 higher, so the listener on 443 is served from 10443, and Cilium sees 10443.
 
-### 5. Cilium owns the datapath and encrypts between nodes
+### 5. Cilium owns the datapath; mutual TLS protects each connection
 
-Cilium replaces kube-proxy (`kubeProxyReplacement: true`, `bpf.masquerade: true`), and k3s starts without kube-proxy. Cilium WireGuard (`encryption.type: wireguard`) encrypts pod traffic between nodes. It does not encrypt two pods on one node. TLS checked by the endpoints of each connection is the second layer, independent of the network layer.
+Cilium replaces kube-proxy (`kubeProxyReplacement: true`, `bpf.masquerade: true`), and k3s starts without kube-proxy.
+
+Each pod-to-pod connection is protected by mutual TLS: both ends present a certificate and each checks the other's. Where the server software cannot check a client certificate, the connection uses one-way TLS and the existing credential proves the caller. TLS checked by the endpoints does not depend on the network layer.
+
+Cilium WireGuard (`encryption.type: wireguard`) encrypts only traffic between nodes. The cluster has one node, so WireGuard encrypts no connection, and it is not a security control.
 
 ---
 
@@ -148,10 +152,10 @@ ingress:
 | Location | Pattern |
 |----------|---------|
 | `infra/k8s/gateway/` | GatewayClass, Gateway, Certificate, three HTTPRoutes with one SecurityPolicy each, ClientTrafficPolicy, EnvoyProxy with the access-log format, ReferenceGrant for OPA (§1, §2) |
-| `infra/terraform/modules/platform/main.tf` | Envoy Gateway release in Gateway Namespace Mode (§3); Cilium with kube-proxy replacement and WireGuard (§5) |
+| `infra/terraform/modules/platform/main.tf` | Envoy Gateway release in Gateway Namespace Mode (§3); Cilium with kube-proxy replacement (§5) |
 | `infra/k8s/network-policy/` | Default-deny and per-port rules (§4); `envoy-gateway.yaml` for the proxy's egress; `opa-system.yaml` for OPA |
 | `tests/conftest/policy/securitypolicy.rego`, `httproute.rego`, `gateway.rego`, `combined/edge.rego` | Static checks of §1 and §2, including one policy per route |
-| `tests/bats/header-security.bats`, `encryption.bats` | Live checks of the filter chain and of WireGuard |
+| `tests/bats/header-security.bats`, `encryption.bats` | Live checks of the filter chain and of the datapath |
 
 ---
 

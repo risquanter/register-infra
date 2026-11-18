@@ -382,7 +382,9 @@ resource "helm_release" "cilium" {
   set = [
     # Cilium is the only CNI plugin on the node.
     { name = "cni.exclusive", value = "true" },
-    # Node-to-node encryption (ADR-INFRA-018 §5).
+    # WireGuard encrypts only traffic between nodes. The cluster has one node,
+    # so it encrypts no connection and is not a security control
+    # (ADR-INFRA-018 §5).
     { name = "encryption.enabled", value = "true" },
     { name = "encryption.type", value = "wireguard" },
     # Cilium replaces kube-proxy (ADR-INFRA-018 §5).
@@ -647,13 +649,11 @@ The file's header comment changes with it. Its first line becomes `# Network pol
 
 ### 3.4 Encryption when this plan lands
 
-Removing ztunnel removes the encryption it gave to every pod-to-pod connection. EGC-D-3 rules what replaces it, in two layers.
+Removing ztunnel removes the encryption it gave to every pod-to-pod connection. EGC-D-3 rules what replaces it: mutual TLS on each connection, which PLAN-TLS installs.
 
-This plan installs the first layer: Cilium WireGuard, which encrypts traffic between nodes. It does not encrypt between two pods on one node.
+This plan leaves Cilium's WireGuard setting on. WireGuard encrypts only traffic between nodes, and the cluster has one node, so it encrypts no connection. It is not a security control.
 
-PLAN-TLS installs the second layer: TLS on each connection, with certificates checked by the endpoints themselves.
-
-Between the two plans the database, SpiceDB and ArgoCD connections are plain on a single node. The local k3d cluster is a single node. A constraint I derived from that, which is mine and not a ruling: no environment other than local k3d is brought up between this plan and PLAN-TLS. `docs/THREAT-CATALOG.md` findings H3 and M5 are reworded in phase 6 to say so.
+Between the two plans the database, SpiceDB and ArgoCD connections are plain. The local k3d cluster is a single node. A constraint I derived from that, which is mine and not a ruling: no environment other than local k3d is brought up between this plan and PLAN-TLS. `docs/THREAT-CATALOG.md` findings H3 and M5 are reworded in phase 6 to say so.
 
 ### 3.5 Platform install
 
@@ -2072,9 +2072,9 @@ Comments only. Line 9's "the ambient mesh (HBONE 15008) with preshared-key auth"
 # ──────────────────────────────────────────────────────────────────────────────
 # Regression tests: encryption and datapath of the cluster network
 #
-# Cilium encrypts traffic between nodes with WireGuard, and replaces kube-proxy
-# (ADR-INFRA-018). Traffic between two pods on one node is not encrypted by
-# this layer.
+# Cilium replaces kube-proxy, and its WireGuard setting is on (ADR-INFRA-018).
+# WireGuard encrypts only traffic between nodes. The cluster has one node, so
+# it encrypts no connection and is not a security control.
 #
 # Prerequisites: kubectl configured against a live cluster.
 #
@@ -2086,7 +2086,7 @@ cilium_dbg() {
     kubectl -n kube-system exec ds/cilium -c cilium-agent -- cilium-dbg "$@" 2>/dev/null
 }
 
-@test "1.1 Cilium encrypts node-to-node traffic with WireGuard (check V-8)" {
+@test "1.1 Cilium's WireGuard setting is on (check V-8)" {
     cilium_dbg encrypt status | grep -q 'Encryption: *Wireguard'
 }
 
@@ -2134,7 +2134,7 @@ Comments in the charts, each rewritten to state what holds without the mesh:
 | `infra/helm/frontend/templates/deployment.yaml` | "The Istio Gateway terminates TLS and forwards all traffic here" | "The Envoy Gateway proxy terminates TLS and forwards file requests and browser navigation here. API calls go from the proxy to register." |
 | `infra/helm/frontend/templates/service.yaml` | "the Istio Gateway (and kubectl port-forward…)" | "the Envoy Gateway proxy (and kubectl port-forward…)" |
 | `infra/helm/keycloak/templates/deployment.yaml` | start-dev comment: "TLS is terminated at the Istio Gateway" | "TLS is terminated at the Envoy Gateway proxy" |
-| same | `sslmode=disable` comment: "ztunnel already provides mTLS…" | "sslmode=disable: the connection is not encrypted on a single node. Cilium WireGuard encrypts it between nodes (ADR-INFRA-018)." |
+| same | `sslmode=disable` comment: "ztunnel already provides mTLS…" | "sslmode=disable: the connection is not encrypted (ADR-INFRA-018 §5)." |
 | same | "Keycloak runs behind the Istio Gateway / waypoint." | "Keycloak runs behind the Envoy Gateway proxy." |
 | `infra/helm/keycloak/values.yaml` | "Must match spec.jwtRules[].issuer in request-authentication.yaml … the waypoint rejects every token" | "Must match `spec.jwt.providers[].issuer` in the SecurityPolicies of `infra/k8s/gateway/` … the proxy rejects every token" |
 | same | "See the ISSUER-SYNC annotation in request-authentication.yaml." and the two later "waypoint" words | "See the issuer-sync annotation on those SecurityPolicies." and "proxy" |
@@ -2146,7 +2146,7 @@ Comments in the charts, each rewritten to state what holds without the mesh:
 | `infra/helm/register/values.yaml` | `healthPort` comment on STRICT mTLS and ztunnel | "Dedicated kubelet health-probe port (REGISTER_HEALTH_PORT). The kubelet reaches it from the node." |
 | same | "Ingress via Istio Gateway" | "Unused: the Envoy Gateway in infra/k8s/gateway/ is the ingress" |
 | same | `IRMIN_HEALTHCHECK_BUDGET` comment on ztunnel programming | the same budget and value, with the reason restated: ArgoCD's sync waves wait for NetworkPolicy objects to be synced, not for Cilium to have programmed them |
-| same | `SPICEDB_URL` comment: "the ambient mesh (HBONE mTLS) provides encryption; MeshServiceUrl accepts http" | "Plain HTTP in-cluster: Cilium WireGuard encrypts it between nodes, not on one node." |
+| same | `SPICEDB_URL` comment: "the ambient mesh (HBONE mTLS) provides encryption; MeshServiceUrl accepts http" | "Plain HTTP in-cluster: the connection is not encrypted (ADR-INFRA-018 §5)." |
 | same | the block that begins "DB_* variables are NOT included here" | replaced by the PostgreSQL entries of §3.12 |
 | `infra/helm/spicedb/templates/deployment.yaml` | probe comment from "the mesh. The HTTP probe passes under STRICT…" to "ADR-INFRA-004 §4)." | "The kubelet probes it from the node." The sentence about the retired gRPC probe stays. |
 | `infra/k8s/network-policy/infra.yaml` | the comments on the PostgreSQL, Keycloak and SpiceDB rules from register: "(via the waypoint)" and, three times, "(irmin, frontend, OPA, waypoint)" | "(irmin, frontend, the edge proxy)". OPA is in `opa-system` |
@@ -2252,8 +2252,8 @@ Each item below was checked against the two repositories on 2026-11-17. The vari
 ```yaml
   # Workspace records — key digest, expiry, tree list — in PostgreSQL. The
   # in-memory default loses every record when the pod restarts, while the
-  # trees stay in Irmin. Plain connection: Cilium WireGuard encrypts it
-  # between nodes, not on one node.
+  # trees stay in Irmin. Plain connection: it is not encrypted
+  # (ADR-INFRA-018 §5).
   - name: REGISTER_WORKSPACE_STORE_BACKEND
     value: "postgres"
   - name: REGISTER_DB_HOST
@@ -2812,7 +2812,7 @@ Each phase from 1 to 5 adds the steps of its fresh bring-up to `docs/plans/EGC-B
 
 | Record | Effect |
 |---|---|
-| ADR-INFRA-018 (new, this plan) | Edge enforcement by Envoy Gateway. East-west control by Cilium on application ports. WireGuard between nodes. The request path of §3.1. Amended 2026-11-17: §1 states the backends of EGC-D-9, OPA in `opa-system` and the access log without the path; §3 the watch list `[register, opa-system]`; §4 register's port admitted from the proxy pods only. |
+| ADR-INFRA-018 (new, this plan) | Edge enforcement by Envoy Gateway. East-west control by Cilium on application ports. Mutual TLS on each connection; WireGuard is not a security control on one node (amended 2026-11-18). The request path of §3.1. Amended 2026-11-17: §1 states the backends of EGC-D-9, OPA in `opa-system` and the access log without the path; §3 the watch list `[register, opa-system]`; §4 register's port admitted from the proxy pods only. |
 | ADR-INFRA-004 | §1 three-layer table, §2 tunnel-port rule, §3 waypoint, §4 PeerAuthentication and the probe address: superseded by ADR-INFRA-018, each marked where it sits. §5 DNS egress stands. The appendix is archived. |
 | ADR-INFRA-007 | Amended 2026-11-17 for EGC-D-9: §1 makes nginx the file server and admits register's port from the edge proxy pods only; §2 has the edge choose the backend, with the `Accept` rule on `/w/` and the duplicated path list checked by `edge-routing.bats`; §3's exception is the `register-public` route with both backends. §4 stands. |
 | ADR-INFRA-002 | Amended 2026-11-17 for EGC-D-10: §4 moves OPA to `opa-system` with the `ReferenceGrant` and states the reason. Its appendix, which argued for deferring the move, moves to `docs/archive/`. §1 to §3 stand. |
@@ -2842,7 +2842,7 @@ The `infra-adr-constraints` skill restates rules from ADR-INFRA-004, 007, 009, 0
 
 **EGC-D-2 — ruled: Cilium replaces kube-proxy in this plan.** kube-proxy replacement and eBPF masquerade are on, and k3s starts without kube-proxy in both environments. The reason: a datapath changed after the edge is verified could change the edge's behaviour.
 
-**EGC-D-3 — ruled: WireGuard between nodes, and TLS on each connection.** This plan installs WireGuard. PLAN-TLS installs the per-connection TLS. The reason for both layers: WireGuard exists only while Cilium is the network layer, and a later change of runtime would remove it with no error. TLS checked by the endpoints does not depend on the network layer, and an endpoint that stops offering it makes the connection fail. On 2026-11-14 the user widened the second layer from server certificates to mutual TLS wherever the software supports it. That scope is TLS-D-1 in PLAN-TLS.
+**EGC-D-3 — ruled: WireGuard between nodes, and TLS on each connection.** This plan installs WireGuard. PLAN-TLS installs the per-connection TLS. The reason for both layers: WireGuard exists only while Cilium is the network layer, and a later change of runtime would remove it with no error. TLS checked by the endpoints does not depend on the network layer, and an endpoint that stops offering it makes the connection fail. On 2026-11-14 the user widened the second layer from server certificates to mutual TLS wherever the software supports it. That scope is TLS-D-1 in PLAN-TLS. On 2026-11-18 the user ruled that WireGuard is not a security property: the cluster has one node, so no traffic crosses between nodes and WireGuard encrypts nothing. Mutual TLS is the only layer. The WireGuard setting stays on, and no record lists it as a control.
 
 **EGC-D-4 — ruled: SpiceDB keys stay separate per caller, and the write gate is retired.** ADR-INFRA-015 §1 stands. Its gate on `WriteRelationships`, keyed on the caller's mesh identity, has no identity to key on once the mesh is gone. Cilium admits SpiceDB only from the register pod and the runner. The accepted residual: a compromised register server may write any relation type. Within one tenant that adds little, because an owner grant already confers every permission. "One SpiceDB per tenant" stays the recorded boundary for tenants. It needs a tenant concept in register's model, and no plan in either repository holds it today. The proxy of PLAN-TLS §4.6, ruled on 2026-11-16, later limits register to its two SpiceDB calls.
 
@@ -2880,7 +2880,7 @@ The claim `realm_access.roles` is an array. `allow.rego` parses the header `x-us
 | V-5 proxy pod under `restricted` | `kubectl -n register get pods -l gateway.envoyproxy.io/owning-gateway-name=register-ingress`; `kubectl -n register get events --field-selector reason=FailedCreate` | pod Running, no PodSecurity event; otherwise the EGC-D-1 fallback |
 | V-6 kube-proxy replacement with servicelb | `cilium status`; `kubectl -n kube-system wait --for=condition=Ready pod --all --timeout=120s`, whose pods each reach the API server through `10.43.0.1` (EGC-D-13); `curl -sk https://<node-ip>:443/health` from outside the cluster | `KubeProxyReplacement: True`; every pod `condition met`; `200` |
 | V-7 port rule enforced inside the namespace | `bats tests/bats/network-isolation.bats -f '6\.'`: a pod with the register label calls the Irmin pod's IP on port 9999 | curl exit 28, a timeout. Exit 7, a refusal, means the packet reached the pod |
-| V-8 WireGuard | `cilium encrypt status` | `Encryption: Wireguard` (`encryption.bats`) |
+| V-8 WireGuard setting on, not a security control | `cilium encrypt status` | `Encryption: Wireguard` (`encryption.bats`) |
 | V-9 trust store of the Envoy image | `kubectl -n register exec <proxy-pod> -- cat /etc/ssl/certs/ca-certificates.crt \| grep -c eMudhra` | `0`; otherwise the proxy image is overridden through an `EnvoyProxy` resource to the image the 1.9.3 notes name |
 | V-10 identity headers removed before any filter | `curl -sk https://localhost:8443/health -H 'x-user-roles: ["team_admin"]'`, then `kubectl -n opa-system logs deploy/opa` for that request | the decision log's input carries no `x-user-roles` |
 | V-11 OPA runs after the token filter | a token with roles `[analyst]` on a protected `GET`; the OPA decision log for that request | `200`, and the input carries `x-user-roles`. A `403` with no roles in the input means the filter order did not apply |

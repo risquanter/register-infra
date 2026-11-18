@@ -44,7 +44,7 @@ Three rows are retired subject to a check. If check V-4 fails, the kubelet probe
 
 | Rule | Outcome | Successor or reason |
 |---|---|---|
-| A namespace-level PeerAuthentication is STRICT | retired | No PeerAuthentication exists. Encryption between nodes is asserted live by `encryption.bats` 1.1. Per-connection TLS is PLAN-TLS's |
+| A namespace-level PeerAuthentication is STRICT | retired | No PeerAuthentication exists. Mutual TLS on each connection is asserted live by PLAN-TLS check T-8 in `encryption.bats` |
 | No port-level override uses DISABLE | retired | Same reason: no PeerAuthentication exists |
 | PERMISSIVE only on the known probe ports | retired | Same reason. The probe workaround it guarded is gone with ztunnel |
 
@@ -85,7 +85,7 @@ Three rows are retired subject to a check. If check V-4 fails, the kubelet probe
 | 3.3 tampered token rejected | kept | |
 | 3.4 app receives `x-user-id` equal to the token's `sub` (`/debug/headers`) | kept | Rewritten to read OPA's decision log. The application has no `/debug/headers` endpoint, so the old test always skipped. New 3.5, 3.6 and 3.7 join it |
 | 4.1 direct pod access blocked by NetworkPolicy | kept | |
-| 4.2 PeerAuthentication STRICT active in `register` | moved | `encryption.bats` 1.1 WireGuard between nodes. Between two pods on one node no encryption exists until PLAN-TLS (plan §3.4) |
+| 4.2 PeerAuthentication STRICT active in `register` | moved | PLAN-TLS check T-8 in `encryption.bats`: mutual TLS on each connection. No connection is encrypted until PLAN-TLS lands (plan §3.4) |
 | 5.1 RequestAuthentication `keycloak-jwt` names the issuer | moved | 5.1 the authenticated route's provider names the issuer |
 | 5.2 `outputClaimToHeaders` maps `sub` to `x-user-id` | moved | 5.2 both providers map `sub` to `x-user-id` |
 | 5.3 AuthorizationPolicy `require-jwt` exists with ALLOW | moved | 1.3 `register-authenticated` accepted; `securitypolicy.rego` requires its Allow rule to name a jwt principal |
@@ -169,7 +169,7 @@ Group 6 is new and has no predecessor. It enforces application ports inside a na
 
 | Test | Outcome | Successor or reason |
 |---|---|---|
-| 1.1 PeerAuthentication STRICT in `register` | moved | `encryption.bats` 1.1 WireGuard between nodes. No encryption between two pods on one node until PLAN-TLS (plan §3.4) |
+| 1.1 PeerAuthentication STRICT in `register` | moved | PLAN-TLS check T-8 in `encryption.bats`: mutual TLS on each connection. No connection is encrypted until PLAN-TLS lands (plan §3.4) |
 | 1.2 PeerAuthentication STRICT in `argocd` | moved | Same |
 | 1.3 PeerAuthentication STRICT in `infra` | moved | Same |
 | 1.4 no PeerAuthentication uses DISABLE | retired | No PeerAuthentication exists |
@@ -178,7 +178,7 @@ Group 6 is new and has no predecessor. It enforces application ports inside a na
 | 3.1 ztunnel pods running in `istio-system` | retired | ztunnel is removed. `encryption.bats` 1.3 asserts no Istio namespace or CRD remains |
 | 3.2 `register` enrolled in the ambient mesh | retired | `encryption.bats` 1.4 asserts no namespace carries the enrollment label |
 | 3.3 `infra` enrolled in the ambient mesh | retired | Same |
-| 3.4 all register pods captured by ztunnel | moved | `encryption.bats` 1.1, the encryption the capture provided between nodes |
+| 3.4 all register pods captured by ztunnel | moved | PLAN-TLS check T-8 in `encryption.bats`, the encryption and caller identity the capture provided |
 | 3.5 the ingress Envoy proxy connected to istiod | moved | `header-security.bats` 1.1 the Gateway is Programmed, which requires the proxy to hold its configuration |
 
 ## 3. What the outcomes add up to
