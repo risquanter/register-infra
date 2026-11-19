@@ -2,17 +2,13 @@
 # Shared register-app probe-pod helper for bats suites
 # (load "helpers/register-probe").
 #
-# Runs one HTTP request against the register application Service from a pod in
-# the register namespace, so the request traverses the waypoint and nothing
-# else. Three properties make the result attributable to mesh policy:
+# Runs one HTTP request from a pod in the register namespace that is labelled
+# like the register application, so Cilium applies the register pod's own rules
+# to it. A suite uses it to show which connections those rules permit: a call
+# the rules admit gets an HTTP status, a call they drop times out.
 #
-#  - The target is the register Service, not the frontend Service. Service-
-#    addressed traffic from a mesh pod is routed through the waypoint, and the
-#    nginx SPA server is not on that path. A request sent to the ingress would
-#    pass through nginx first, whose routing table also stops /admin, so an
-#    ingress result cannot tell which component refused.
-#  - The target is the Service name, not a pod IP. A pod IP skips the waypoint
-#    and the policy with it.
+#  - The target is a path on the register Service, or a full URL when it begins
+#    with http.
 #  - With `token` the pod fetches its own Keycloak token in-cluster, so a
 #    refusal cannot be explained by a missing credential. The token is created
 #    and used inside the pod and never reaches the test runner or the pod spec.
@@ -23,18 +19,26 @@
 # security context (a bare pod is rejected by the namespace's PSS labels
 # otherwise).
 #
-# Log contract: first line is the HTTP status code, remaining lines the
-# response body. The single line TOKEN_FAILED replaces both when `token` was
-# requested and the Keycloak exchange did not return one — callers skip on it
-# rather than reading an unauthenticated result as an authenticated one.
+# Log contract: the first line is the HTTP status code, the second line is
+# exit=<curl exit code>, and the remaining lines are the response body. Exit 28
+# is a timeout, which is a connection Cilium dropped; exit 7 is a refusal, which
+# means the packet reached the pod. The single line TOKEN_FAILED replaces all
+# three when `token` was requested and the Keycloak exchange did not return one;
+# callers skip on it rather than reading an unauthenticated result as an
+# authenticated one.
 #
 # API:
-#   register_probe <pod> <method> <path> <out> [token]
+#   register_probe <pod> <method> <path-or-url> <out> [token]
 #       Synchronous: create the pod, wait for it, write the log to <out>,
 #       delete the pod. Returns 0 iff the pod reached Succeeded.
-#   register_probe_status <out>     first line of a collected log
-#   register_probe_body   <out>     everything after the first line
+#   register_probe_status <out>     the HTTP status line of a collected log
+#   register_probe_exit   <out>     curl's exit code
+#   register_probe_body   <out>     everything after the second line
 #   register_probe_delete <pod>...  best-effort cleanup
+#   policy_accepted <kind> <name>   an edge policy reports Accepted on every ancestor
+#   security_policy <name>          a SecurityPolicy in register as JSON
+#   opa_headers_for <marker>        the headers OPA received for a marked request
+#   probe_marker                    a query string unique to one request
 # ──────────────────────────────────────────────────────────────────────────────
 
 REGISTER_URL="${REGISTER_URL:-http://register.register.svc.cluster.local:8090}"
@@ -100,10 +104,11 @@ spec:
       args:
         - |
           ${token_step}
+          case "${path}" in http*) URL="${path}" ;; *) URL="${REGISTER_URL}${path}" ;; esac
           curl -sS -o /tmp/body -w '%{http_code}\n' --max-time 15 \\
-            -X ${method} ${auth_arg} \\
-            "${REGISTER_URL}${path}"
-          cat /tmp/body
+            -X ${method} ${auth_arg} "\${URL}"
+          echo "exit=\$?"
+          cat /tmp/body 2>/dev/null || true
       securityContext:
         runAsNonRoot: true
         runAsUser: 100
@@ -142,4 +147,40 @@ register_probe() {
 }
 
 register_probe_status() { head -n1 "$1"; }
-register_probe_body()   { tail -n +2 "$1"; }
+register_probe_exit()   { sed -n '2s/^exit=//p' "$1"; }
+register_probe_body()   { tail -n +3 "$1"; }
+
+# ── Edge policy state ─────────────────────────────────────────────────────────
+
+# policy_accepted <kind> <name>
+# True when every ancestor of the policy reports Accepted=True. Envoy Gateway
+# reports a second policy on the same route as Accepted=False, reason
+# Conflicted.
+policy_accepted() {
+    kubectl -n register get "$1" "$2" -o json 2>/dev/null | jq -e '
+        [.status.ancestors[]?.conditions[]? | select(.type == "Accepted")]
+        | length > 0 and all(.status == "True")' >/dev/null
+}
+
+# security_policy <name>
+# The SecurityPolicy as JSON, or nothing when it is absent.
+security_policy() {
+    kubectl -n register get securitypolicy "$1" -o json 2>/dev/null || true
+}
+
+# opa_headers_for <marker>
+# The request headers OPA received for the last request whose path carries the
+# marker, read from OPA's console decision log (decisionLogsConsole: true in
+# infra/helm/opa/values.yaml). OPA runs after the token filter, so these are
+# the headers the proxy forwards upstream. --tail=-1 because a selector limits
+# kubectl logs to ten lines per pod otherwise.
+opa_headers_for() {
+    kubectl -n opa-system logs -l app.kubernetes.io/name=opa --since=2m --tail=-1 2>/dev/null \
+        | grep -F "$1" | tail -n1 \
+        | jq -c '.input.attributes.request.http.headers // empty' 2>/dev/null
+}
+
+# probe_marker
+# A query string unique to one test run. Gateway API path matches ignore the
+# query, so it changes no route.
+probe_marker() { echo "probe=$(date +%s%N)"; }

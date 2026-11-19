@@ -1,0 +1,11 @@
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: ClientTrafficPolicy
+metadata:
+  name: register-strip-identity-headers
+  namespace: register
+spec:
+  targetRefs:
+    - { group: gateway.networking.k8s.io, kind: Gateway, name: register-ingress }
+  headers:
+    earlyRequestHeaders:
+      remove: [x-user-id, x-user-email, x-user-roles]   # register ADR-012 §6

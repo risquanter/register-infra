@@ -17,8 +17,25 @@ locals {
 
 # ── Optional local image registry (image-repo axis: point 1) ─────────────────
 
+# The Docker network k3d creates for the cluster. The registry is attached to
+# it, so neither `k3d cluster delete` nor `k3d registry delete` removes it. The
+# registry depends on this resource, so its destroy step runs after both. With
+# no registry, `k3d cluster delete` has already removed the network, and the
+# step does nothing.
+resource "null_resource" "k3d_network" {
+  triggers = {
+    network = "k3d-${var.cluster_name}"
+  }
+
+  provisioner "local-exec" {
+    when    = destroy
+    command = "if docker network inspect ${self.triggers.network} >/dev/null 2>&1; then docker network rm ${self.triggers.network}; fi"
+  }
+}
+
 resource "null_resource" "registry" {
-  count = var.create_local_registry ? 1 : 0
+  depends_on = [null_resource.k3d_network]
+  count      = var.create_local_registry ? 1 : 0
 
   triggers = {
     registry_name = var.registry_name

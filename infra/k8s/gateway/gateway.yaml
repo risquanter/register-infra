@@ -1,0 +1,22 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: register-ingress
+  namespace: register
+spec:
+  gatewayClassName: eg
+  infrastructure:
+    parametersRef:                   # the EnvoyProxy register-proxy, which sets the filter order
+      group: gateway.envoyproxy.io
+      kind: EnvoyProxy
+      name: register-proxy
+  listeners:
+    - name: https
+      port: 443                      # ADR-INFRA-013 §2: HTTPS only, no listener on 80
+      protocol: HTTPS
+      allowedRoutes:
+        namespaces: { from: Same }
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - name: register-ingress-tls   # the Secret of the Certificate register-ingress-tls

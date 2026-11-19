@@ -57,20 +57,14 @@ if [ "$BATS_ONLY" = false ]; then
 
   if command -v conftest >/dev/null 2>&1; then
     CONFTEST_TARGETS=(
-      "${ROOT_DIR}/infra/k8s/istio/peer-authentication.yaml"
-      "${ROOT_DIR}/infra/k8s/istio/authorization-policy.yaml"
-      "${ROOT_DIR}/infra/k8s/istio/request-authentication.yaml"
-      "${ROOT_DIR}/infra/k8s/istio/envoy-filter-strip-headers.yaml"
-      "${ROOT_DIR}/infra/k8s/network-policy/register.yaml"
-      "${ROOT_DIR}/infra/k8s/network-policy/infra.yaml"
-      # Kyverno ClusterPolicy: validates failurePolicy=Ignore, seccomp mutation (ADR-INFRA-008)
-      "${ROOT_DIR}/infra/k8s/kyverno/inject-seccomp-profile.yaml"
+      "${ROOT_DIR}/infra/k8s/gateway"
+      "${ROOT_DIR}/infra/k8s/network-policy"
       # Keycloak production realm: validates ROPC disabled, SSL required (L1 ROPC defence)
       "${ROOT_DIR}/infra/helm/keycloak/realms/register-realm-prod.json"
     )
 
     for target in "${CONFTEST_TARGETS[@]}"; do
-      if [ -f "$target" ]; then
+      if [ -e "$target" ]; then
         echo "  conftest: $(basename "$target")"
         if ! conftest test "$target" -p "$CONFTEST_POLICY" 2>&1; then
           FAILURES=$((FAILURES + 1))
@@ -79,6 +73,20 @@ if [ "$BATS_ONLY" = false ]; then
         echo "  WARN: ${target} not found — skipping"
       fi
     done
+
+    echo "  conftest (combined): gateway/"
+    if ! conftest test --combine --namespace combined \
+        -p "${CONFTEST_POLICY}/combined" "${ROOT_DIR}/infra/k8s/gateway" 2>&1; then
+      FAILURES=$((FAILURES + 1))
+    fi
+
+    echo "  conftest (combined): watch list"
+    if ! conftest test --combine --namespace watchlist \
+        -p "${CONFTEST_POLICY}/combined" \
+        "${ROOT_DIR}/infra/terraform/modules/platform/main.tf" \
+        "${ROOT_DIR}/infra/helm/namespaces/values.yaml" 2>&1; then
+      FAILURES=$((FAILURES + 1))
+    fi
   else
     echo "  conftest not found — skipping static analysis"
     if [ "$STRICT" = true ] && [ "$STATIC_ONLY" = true ]; then

@@ -1,0 +1,13 @@
+# Lets the SecurityPolicies in register name the OPA Service in opa-system. Without
+# it the external-authorization backend does not resolve, and with failOpen: false
+# every request on the two OPA-calling routes is refused (ADR-INFRA-002 §4).
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: allow-register-securitypolicies
+  namespace: opa-system
+spec:
+  from:
+    - { group: gateway.envoyproxy.io, kind: SecurityPolicy, namespace: register }
+  to:
+    - { group: "", kind: Service, name: opa }

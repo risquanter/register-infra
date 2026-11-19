@@ -1,11 +1,11 @@
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
-  name: mesh-policy
+  name: edge-policy
   namespace: argocd
   annotations:
-    # Wave 3: security policy layer (mTLS, JWT, ext_authz, NetworkPolicy) in
-    # place before app workloads (wave 4) receive traffic.
+    # Wave 3: the edge and network policy layer (Gateway, routes, SecurityPolicy,
+    # NetworkPolicy) is in place before app workloads (wave 4) receive traffic.
     # Wave legend: see namespaces.yaml.
     argocd.argoproj.io/sync-wave: "3"
 spec:
@@ -14,10 +14,12 @@ spec:
     repoURL: git@github.com:risquanter/register-infra.git
     targetRevision: HEAD
     # Deploys all raw Kubernetes manifests under infra/k8s/:
-    #   istio/          — RequestAuthentication, AuthorizationPolicy, EnvoyFilters,
-    #                     PeerAuthentication (register + argocd namespaces)
-    #   opa/            — ext_authz EnvoyFilter (wires waypoint → OPA gRPC)
-    #   network-policy/ — NetworkPolicy rules (register + infra namespaces)
+    #   gateway/        — GatewayClass, Gateway, Certificate, HTTPRoutes,
+    #                     SecurityPolicies, ClientTrafficPolicy, EnvoyProxy,
+    #                     ReferenceGrant (opa-system)
+    #   network-policy/ — NetworkPolicy and CiliumNetworkPolicy rules
+    #                     (register, opa-system, infra and argocd namespaces)
+    #   cert-manager/   — the self-signed ClusterIssuer
     #   rbac/           — Role definitions (viewer, deployer, ci-authz)
     # Uses a directory glob so adding a new manifest file is sufficient —
     # no chart or Application changes needed.

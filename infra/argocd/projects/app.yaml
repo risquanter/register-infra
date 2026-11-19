@@ -6,7 +6,7 @@ metadata:
 spec:
   description: >-
     Application workloads: the register Scala/ZIO service. Restricted to the
-    register namespace. Cannot create cluster-scoped resources, Istio policy,
+    register namespace. Cannot create cluster-scoped resources, edge policy,
     or deploy outside register.
 
   sourceRepos:

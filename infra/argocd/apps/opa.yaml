@@ -4,8 +4,8 @@ metadata:
   name: opa
   namespace: argocd
   annotations:
-    # Wave 3: platform service — synced alongside mesh-policy so the OPA
-    # deployment exists when the fail-closed ext_authz filter is applied.
+    # Wave 3: platform service — synced alongside edge-policy so the OPA
+    # deployment exists when the fail-closed SecurityPolicy is applied.
     # Wave legend: see namespaces.yaml.
     argocd.argoproj.io/sync-wave: "3"
 spec:
@@ -18,7 +18,9 @@ spec:
       releaseName: opa
   destination:
     server: https://kubernetes.default.svc
-    namespace: register
+    # OPA runs apart from the application: no project that deploys into
+    # register can change it (ADR-INFRA-002 §4).
+    namespace: opa-system
   syncPolicy:
     automated:
       prune: true

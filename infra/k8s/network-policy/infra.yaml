@@ -195,6 +195,33 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: argocd
 ---
+# Allow the edge proxy to fetch Keycloak's token signing keys. Without this
+# rule every token fails validation and every authenticated request gets 401.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-keycloak-from-gateway
+  namespace: infra
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: keycloak
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: register
+          podSelector:
+            matchLabels:
+              gateway.envoyproxy.io/owning-gateway-name: register-ingress
+      ports:
+        # Pod port: NetworkPolicy matches after Service translation, so the
+        # Service port (80) never appears here — Keycloak listens on 8080.
+        - protocol: TCP
+          port: 8080
+---
 # Allow istiod to fetch JWKS from Keycloak.
 # istiod retrieves the JWT signing public keys from Keycloak's OIDC discovery
 # endpoint and distributes them to waypoint proxies via xDS. Without this rule,

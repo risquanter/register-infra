@@ -2,8 +2,10 @@
 # ──────────────────────────────────────────────────────────────────────────────
 # Regression tests: identity header security invariants
 #
-# Verifies the five defence layers that protect x-user-id from forgery
-# (see SECURITY-FLOW.md, ADR-INFRA-004, ADR-INFRA-005).
+# Verifies the defence layers that protect x-user-id from forgery: removal of
+# client-sent identity headers at the Gateway, token validation, header
+# injection from the validated token, and Cilium admitting the application only
+# from the edge proxy (ADR-INFRA-018, ADR-INFRA-007 §1).
 #
 # Prerequisites: kubectl, curl, jq configured against a live cluster.
 # Optional: KEYCLOAK_TOKEN or test user credentials for Group 3.
@@ -16,10 +18,12 @@
 #   bats tests/bats/header-security.bats
 # ──────────────────────────────────────────────────────────────────────────────
 
+load "helpers/register-probe"
+
 # ── Setup / helpers ───────────────────────────────────────────────────────────
 
 setup() {
-    INGRESS="${INGRESS:-http://localhost:8080}"
+    INGRESS="${INGRESS:-https://localhost:8443}"
     KEYCLOAK_URL="${KEYCLOAK_URL:-http://keycloak.infra.svc.cluster.local/realms/register/protocol/openid-connect/token}"
     KEYCLOAK_CLIENT_ID="${KEYCLOAK_CLIENT_ID:-register-web}"
     KEYCLOAK_TEST_USER="${KEYCLOAK_TEST_USER:-demo-editor}"
@@ -27,13 +31,14 @@ setup() {
     KEYCLOAK_TOKEN="${KEYCLOAK_TOKEN:-}"
 }
 
-# HTTP status code helper (body discarded).
+# HTTP status code helper (body discarded). -k because the certificate is
+# issued by the selfsigned-local ClusterIssuer.
 # NOTE: curl -w '%{http_code}' outputs "000" on failure AND exits non-zero.
 # Using || echo "000" would append a second "000" → "000000".
 # Capture in a variable and default to "000" if empty.
 http_status() {
     local code
-    code=$(curl -so /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 10 "$@" 2>/dev/null) || true
+    code=$(curl -sko /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 10 "$@" 2>/dev/null) || true
     echo "${code:-000}"
 }
 
@@ -52,14 +57,6 @@ ensure_token() {
     return 1
 }
 
-# Require the waypoint pod to be running.  Sets WAYPOINT_POD.
-require_waypoint() {
-    WAYPOINT_POD=$(kubectl -n register get pods \
-        -l gateway.istio.io/managed=istio.io-mesh-controller \
-        -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || echo "")
-    [ -n "$WAYPOINT_POD" ] || skip "waypoint pod not found"
-}
-
 # Require a reachable ingress (any status != 000).
 require_ingress() {
     local status
@@ -68,65 +65,35 @@ require_ingress() {
 }
 
 # ══════════════════════════════════════════════════════════════════════════════
-#  GROUP 1: Envoy filter chain — structural verification
+#  GROUP 1: Edge resources accepted by Envoy Gateway
 # ══════════════════════════════════════════════════════════════════════════════
 
-@test "1.1 HCM request_headers_to_remove includes identity headers" {
-    require_waypoint
-    CONFIG_DUMP=$(kubectl -n register exec "$WAYPOINT_POD" -- \
-        curl -s localhost:15000/config_dump 2>/dev/null)
-    [ -n "$CONFIG_DUMP" ] || skip "could not fetch config_dump from waypoint"
-
-    HEADERS=$(echo "$CONFIG_DUMP" | jq -r \
-        '.. | .request_headers_to_remove? // empty | .[]' 2>/dev/null | sort -u)
-
-    echo "$HEADERS" | grep -qx "x-user-id"
-    echo "$HEADERS" | grep -qx "x-user-email"
-    echo "$HEADERS" | grep -qx "x-user-roles"
+@test "1.1 the Gateway is programmed" {
+    local programmed
+    programmed=$(kubectl -n register get gateway register-ingress \
+        -o jsonpath='{.status.conditions[?(@.type=="Programmed")].status}' 2>/dev/null || echo "")
+    [ "$programmed" = "True" ]
 }
 
-@test "1.2 jwt_authn HTTP filter is present in waypoint" {
-    require_waypoint
-    CONFIG_DUMP=$(kubectl -n register exec "$WAYPOINT_POD" -- \
-        curl -s localhost:15000/config_dump 2>/dev/null)
-    [ -n "$CONFIG_DUMP" ] || skip "could not fetch config_dump"
-
-    echo "$CONFIG_DUMP" | jq -e \
-        '.. | objects | select(.name? == "envoy.filters.http.jwt_authn")' >/dev/null
+@test "1.2 the ClientTrafficPolicy removing identity headers is accepted" {
+    policy_accepted clienttrafficpolicy register-strip-identity-headers
 }
 
-@test "1.3 rbac HTTP filter is present in waypoint" {
-    require_waypoint
-    CONFIG_DUMP=$(kubectl -n register exec "$WAYPOINT_POD" -- \
-        curl -s localhost:15000/config_dump 2>/dev/null)
-    [ -n "$CONFIG_DUMP" ] || skip "could not fetch config_dump"
-
-    echo "$CONFIG_DUMP" | jq -e \
-        '.. | objects | select(.name? == "envoy.filters.http.rbac")' >/dev/null
+@test "1.3 every SecurityPolicy is accepted, none conflicted (check V-12)" {
+    local p
+    for p in register-static register-public register-authenticated register-admin-deny; do
+        policy_accepted securitypolicy "$p" || { echo "not accepted: $p" >&2; false; }
+    done
 }
 
-@test "1.4 ext_authz (OPA) HTTP filter is present in waypoint" {
-    require_waypoint
-    CONFIG_DUMP=$(kubectl -n register exec "$WAYPOINT_POD" -- \
-        curl -s localhost:15000/config_dump 2>/dev/null)
-    [ -n "$CONFIG_DUMP" ] || skip "could not fetch config_dump"
-
-    echo "$CONFIG_DUMP" | jq -e \
-        '.. | objects | select(.name? == "envoy.filters.http.ext_authz")' >/dev/null
-}
-
-@test "1.5 all three HTTP filters (jwt_authn, rbac, ext_authz) coexist in filter chain" {
-    require_waypoint
-    CONFIG_DUMP=$(kubectl -n register exec "$WAYPOINT_POD" -- \
-        curl -s localhost:15000/config_dump 2>/dev/null)
-    [ -n "$CONFIG_DUMP" ] || skip "could not fetch config_dump"
-
-    FILTERS=$(echo "$CONFIG_DUMP" | jq -r \
-        '[.. | objects | select(.http_filters?) | .http_filters[]?.name // empty] | unique | .[]' 2>/dev/null)
-
-    echo "$FILTERS" | grep -q "jwt_authn"
-    echo "$FILTERS" | grep -q "rbac"
-    echo "$FILTERS" | grep -q "ext_authz"
+@test "1.4 the Gateway takes its filter order from EnvoyProxy register-proxy" {
+    local kind name
+    kind=$(kubectl -n register get gateway register-ingress \
+        -o jsonpath='{.spec.infrastructure.parametersRef.kind}' 2>/dev/null || echo "")
+    name=$(kubectl -n register get gateway register-ingress \
+        -o jsonpath='{.spec.infrastructure.parametersRef.name}' 2>/dev/null || echo "")
+    [ "$kind" = "EnvoyProxy" ]
+    [ "$name" = "register-proxy" ]
 }
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -156,8 +123,8 @@ require_ingress() {
 @test "2.4 forged x-user-id on public route is stripped, not denied (C1 guard)" {
     require_ingress
     run http_status -H "x-user-id: forged-value" "${INGRESS}/health"
-    # Must be 200 — NOT 403.  A 403 here indicates the removed DENY policy
-    # (C1 bug) has been re-introduced.
+    # Must be 200, not 403. A 403 here means a Deny rule matches an identity
+    # header, which the token filter sets on every authenticated request.
     [ "$output" = "200" ]
 }
 
@@ -182,7 +149,7 @@ require_ingress() {
         -H "Authorization: Bearer ${KEYCLOAK_TOKEN}" \
         -H "x-user-id: forged-should-be-stripped" \
         "${INGRESS}/api/test-auth-required"
-    # The old DENY policy (C1 bug) would return 403 here.
+    # A Deny rule on an identity header would return 403 here.
     [[ "$output" =~ ^(200|404)$ ]]
 }
 
@@ -194,24 +161,51 @@ require_ingress() {
     [[ "$output" =~ ^(401|403)$ ]]
 }
 
-@test "3.4 app receives x-user-id matching JWT sub (echo endpoint)" {
+@test "3.4 the forwarded x-user-id is the token's sub, not the forged value" {
     require_ingress
     ensure_token || skip "no JWT available"
-    local body
-    body=$(curl -s --connect-timeout 5 --max-time 10 \
-        -H "Authorization: Bearer ${KEYCLOAK_TOKEN}" \
-        "${INGRESS}/debug/headers" 2>/dev/null || echo "")
-    echo "$body" | jq -e '.headers' >/dev/null 2>&1 || skip "/debug/headers not available"
-
-    local received_id jwt_sub
-    received_id=$(echo "$body" | jq -r '.headers["x-user-id"] // empty')
+    local marker headers jwt_sub
+    marker=$(probe_marker)
+    http_status -H "Authorization: Bearer ${KEYCLOAK_TOKEN}" \
+        -H "x-user-id: forged-should-be-stripped" "${INGRESS}/risk-trees?${marker}" >/dev/null
+    headers=$(opa_headers_for "$marker")
+    [ -n "$headers" ] || skip "no OPA decision log entry for the request"
     jwt_sub=$(echo "$KEYCLOAK_TOKEN" | cut -d. -f2 | base64 -d 2>/dev/null | jq -r '.sub // empty')
+    [ "$(echo "$headers" | jq -r '."x-user-id" // empty')" = "$jwt_sub" ]
+}
 
-    # The forged value from test 3.2 must NOT appear.
-    [ "$received_id" != "forged-should-be-stripped" ]
-    # The received value must match the JWT sub claim.
-    [ -n "$received_id" ]
-    [ "$received_id" = "$jwt_sub" ]
+@test "3.5 the raw token is not forwarded upstream (check V-14)" {
+    require_ingress
+    ensure_token || skip "no JWT available"
+    local marker headers
+    marker=$(probe_marker)
+    http_status -H "Authorization: Bearer ${KEYCLOAK_TOKEN}" "${INGRESS}/risk-trees?${marker}" >/dev/null
+    headers=$(opa_headers_for "$marker")
+    [ -n "$headers" ] || skip "no OPA decision log entry for the request"
+    # register ADR-012 §6: the application receives the identity headers, never
+    # the bearer token they were taken from.
+    [ "$(echo "$headers" | jq -r '.authorization // empty')" = "" ]
+}
+
+@test "3.6 a valid token on a public path still yields x-user-id (check V-13)" {
+    require_ingress
+    ensure_token || skip "no JWT available"
+    local marker headers jwt_sub
+    marker=$(probe_marker)
+    http_status -H "Authorization: Bearer ${KEYCLOAK_TOKEN}" "${INGRESS}/workspaces?${marker}" >/dev/null
+    headers=$(opa_headers_for "$marker")
+    [ -n "$headers" ] || skip "no OPA decision log entry for the request"
+    jwt_sub=$(echo "$KEYCLOAK_TOKEN" | cut -d. -f2 | base64 -d 2>/dev/null | jq -r '.sub // empty')
+    [ "$(echo "$headers" | jq -r '."x-user-id" // empty')" = "$jwt_sub" ]
+}
+
+@test "3.7 a tampered token on a public path is rejected, not ignored" {
+    require_ingress
+    run http_status \
+        -H "Authorization: Bearer eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJmYWtlIiwiZXhwIjoxfQ.invalid" \
+        "${INGRESS}/workspaces"
+    # jwt.optional admits a missing token, never an invalid one.
+    [ "$output" = "401" ]
 }
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -233,62 +227,48 @@ require_ingress() {
     [ "$output" = "000" ]
 }
 
-@test "4.2 PeerAuthentication STRICT is active in register namespace" {
-    local mode
-    mode=$(kubectl -n register get peerauthentication \
-        -o jsonpath='{.items[*].spec.mtls.mode}' 2>/dev/null || echo "")
-    [[ "$mode" == *"STRICT"* ]]
-}
-
 # ══════════════════════════════════════════════════════════════════════════════
-#  GROUP 5: Istio resource integrity
+#  GROUP 5: Edge resource integrity
 # ══════════════════════════════════════════════════════════════════════════════
 
-@test "5.1 RequestAuthentication keycloak-jwt exists with issuer" {
+@test "5.1 the authenticated route's token provider names the issuer" {
     local issuer
-    issuer=$(kubectl -n register get requestauthentication keycloak-jwt \
-        -o jsonpath='{.spec.jwtRules[0].issuer}' 2>/dev/null || echo "")
-    [ -n "$issuer" ]
+    issuer=$(security_policy register-authenticated | jq -r '.spec.jwt.providers[0].issuer // empty')
+    [ "$issuer" = "http://keycloak.infra.svc.cluster.local/realms/register" ]
 }
 
-@test "5.2 outputClaimToHeaders maps sub to x-user-id" {
-    local header claim
-    header=$(kubectl -n register get requestauthentication keycloak-jwt \
-        -o jsonpath='{.spec.jwtRules[0].outputClaimToHeaders[0].header}' 2>/dev/null || echo "")
-    claim=$(kubectl -n register get requestauthentication keycloak-jwt \
-        -o jsonpath='{.spec.jwtRules[0].outputClaimToHeaders[0].claim}' 2>/dev/null || echo "")
-    [ "$header" = "x-user-id" ]
-    [ "$claim" = "sub" ]
+@test "5.2 both token providers map sub to x-user-id" {
+    local p
+    for p in register-public register-authenticated; do
+        security_policy "$p" | jq -e '
+            .spec.jwt.providers[0].claimToHeaders[]
+            | select(.claim == "sub" and .header == "x-user-id")' >/dev/null \
+            || { echo "no sub mapping: $p" >&2; false; }
+    done
 }
 
-@test "5.3 AuthorizationPolicy require-jwt exists with ALLOW action" {
-    local action
-    action=$(kubectl -n register get authorizationpolicy require-jwt \
-        -o jsonpath='{.spec.action}' 2>/dev/null || echo "")
-    [ "$action" = "ALLOW" ]
+@test "5.3 the ClientTrafficPolicy removes all three identity headers" {
+    local removed
+    removed=$(kubectl -n register get clienttrafficpolicy register-strip-identity-headers \
+        -o jsonpath='{.spec.headers.earlyRequestHeaders.remove[*]}' 2>/dev/null || echo "")
+    [[ " $removed " == *" x-user-id "* ]]
+    [[ " $removed " == *" x-user-email "* ]]
+    [[ " $removed " == *" x-user-roles "* ]]
 }
 
-@test "5.4 no DENY AuthorizationPolicy targets identity headers (C1 guard)" {
-    local deny_names
-    deny_names=$(kubectl -n register get authorizationpolicy \
-        -o jsonpath='{range .items[?(@.spec.action=="DENY")]}{.metadata.name}{"\n"}{end}' 2>/dev/null || echo "")
-    # If any DENY policy has "forwarded", "identity", or "header" in its name,
-    # the deleted C1 policy may have been re-introduced.
-    if [ -n "$deny_names" ]; then
-        ! echo "$deny_names" | grep -qi "forwarded\|identity\|header"
-    fi
+@test "5.4 no Deny authorization rule names an identity header (C1 guard)" {
+    local hits
+    hits=$(kubectl -n register get securitypolicy -o json 2>/dev/null | jq -r '
+        [.items[].spec.authorization.rules[]? | select(.action == "Deny")
+         | tostring | ascii_downcase
+         | select(test("x-user-(id|email|roles)"))] | length')
+    [ "${hits:-0}" = "0" ]
 }
 
-@test "5.5 EnvoyFilter strip-identity-headers exists" {
-    local name
-    name=$(kubectl -n register get envoyfilter strip-identity-headers \
-        -o jsonpath='{.metadata.name}' 2>/dev/null || echo "")
-    [ "$name" = "strip-identity-headers" ]
-}
-
-@test "5.6 EnvoyFilter opa-ext-authz exists" {
-    local name
-    name=$(kubectl -n register get envoyfilter opa-ext-authz \
-        -o jsonpath='{.metadata.name}' 2>/dev/null || echo "")
-    [ "$name" = "opa-ext-authz" ]
+@test "5.5 both OPA-calling policies fail closed" {
+    local p
+    for p in register-public register-authenticated; do
+        [ "$(security_policy "$p" | jq -r '.spec.extAuth.failOpen')" = "false" ] \
+            || { echo "not fail-closed: $p" >&2; false; }
+    done
 }

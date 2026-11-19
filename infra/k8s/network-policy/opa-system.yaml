@@ -1,0 +1,54 @@
+# Network policy for the opa-system namespace. OPA answers the edge proxy's
+# external-authorization call and makes no call of its own (ADR-INFRA-002 §4).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: opa-system
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+# Every default-deny namespace resolves names (ADR-INFRA-004 §5).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-egress-dns
+  namespace: opa-system
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to: []
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# Only the edge proxy pods in register reach OPA, on its gRPC port.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-opa-from-gateway
+  namespace: opa-system
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: opa
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: register
+          podSelector:
+            matchLabels:
+              gateway.envoyproxy.io/owning-gateway-name: register-ingress
+      ports:
+        - protocol: TCP
+          port: 9191

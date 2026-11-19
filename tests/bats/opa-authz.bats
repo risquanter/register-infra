@@ -2,7 +2,7 @@
 # ──────────────────────────────────────────────────────────────────────────────
 # Regression tests: OPA ext_authz behavioural verification
 #
-# Tests the live OPA policy through the Istio waypoint ext_authz integration.
+# Tests the live OPA policy through Envoy Gateway's external authorization call.
 # Verifies that the coarse role gate (allow.rego) correctly:
 #   - Allows health endpoints without JWT
 #   - Allows recognised roles (analyst, editor, team_admin)
@@ -14,17 +14,19 @@
 # These tests complement the OPA unit tests (tests/opa/allow_test.rego) by
 # verifying policy behaviour through the actual ext_authz gRPC call path.
 #
-# ADR-012 §3, AUTHORIZATION-PLAN Task L2.4, THREAT-CATALOG T2
+# register ADR-012 §3
 #
-# Prerequisites: kubectl, curl, jq, waypoint deployed, Keycloak configured.
+# Prerequisites: kubectl, curl, jq, the edge proxy deployed, Keycloak configured.
 #
 # Run:   bats tests/bats/opa-authz.bats
 # ──────────────────────────────────────────────────────────────────────────────
 
+load "helpers/register-probe"
+
 # ── Setup / helpers ───────────────────────────────────────────────────────────
 
 setup() {
-    INGRESS="${INGRESS:-http://localhost:8080}"
+    INGRESS="${INGRESS:-https://localhost:8443}"
     KEYCLOAK_URL="${KEYCLOAK_URL:-http://keycloak.infra.svc.cluster.local/realms/register/protocol/openid-connect/token}"
     KEYCLOAK_CLIENT_ID="${KEYCLOAK_CLIENT_ID:-register-web}"
     KEYCLOAK_TEST_USER="${KEYCLOAK_TEST_USER:-demo-editor}"
@@ -36,12 +38,13 @@ setup() {
     KEYCLOAK_VIEWER_TOKEN="${KEYCLOAK_VIEWER_TOKEN:-}"
 }
 
-# HTTP status code helper.
+# HTTP status code helper. -k because the certificate is issued by the
+# selfsigned-local ClusterIssuer.
 # NOTE: curl -w '%{http_code}' outputs "000" on failure AND exits non-zero.
 # Capture in a variable to avoid double-output from || echo fallback.
 http_status() {
     local code
-    code=$(curl -so /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 10 "$@" 2>/dev/null) || true
+    code=$(curl -sko /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 10 "$@" 2>/dev/null) || true
     echo "${code:-000}"
 }
 
@@ -83,22 +86,22 @@ require_ingress() {
     [ "$status" != "000" ] || skip "ingress not reachable at ${INGRESS}"
 }
 
-# Require the waypoint pod to be running.
-require_waypoint() {
-    local wp
-    wp=$(kubectl -n register get pods \
-        -l gateway.istio.io/managed=istio.io-mesh-controller \
+# Require the Envoy Gateway proxy pod to be running. Sets PROXY_POD.
+require_proxy() {
+    PROXY_POD=$(kubectl -n register get pods \
+        -l gateway.envoyproxy.io/owning-gateway-name=register-ingress \
+        --field-selector=status.phase=Running \
         -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || echo "")
-    [ -n "$wp" ] || skip "waypoint pod not found — OPA ext_authz tests require waypoint"
+    [ -n "$PROXY_POD" ] || skip "edge proxy pod not found"
 }
 
 # ══════════════════════════════════════════════════════════════════════════════
 #  GROUP 1: OPA infrastructure — ext_authz integration
 # ══════════════════════════════════════════════════════════════════════════════
 
-@test "1.1 OPA pod is running in register namespace" {
+@test "1.1 OPA pod is running in opa-system namespace" {
     local count
-    count=$(kubectl -n register get pods -l app.kubernetes.io/name=opa \
+    count=$(kubectl -n opa-system get pods -l app.kubernetes.io/name=opa \
         --field-selector=status.phase=Running \
         -o jsonpath='{.items}' 2>/dev/null | jq 'length' 2>/dev/null || echo "0")
     [ "$count" -gt 0 ]
@@ -108,29 +111,29 @@ require_waypoint() {
     # OPA uses a scratch-based image — no shell for exec.
     # Verify health via kubelet readiness condition (probes port 8282).
     local ready
-    ready=$(kubectl -n register get pods -l app.kubernetes.io/name=opa \
+    ready=$(kubectl -n opa-system get pods -l app.kubernetes.io/name=opa \
         -o jsonpath='{.items[0].status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || echo "")
     [ -n "$ready" ] || skip "no OPA pod found"
     [ "$ready" = "True" ]
 }
 
-@test "1.3 ext_authz EnvoyFilter uses failure_mode_deny: true (fail-closed)" {
-    local fmd
-    fmd=$(kubectl -n register get envoyfilter opa-ext-authz -o json 2>/dev/null | \
-        jq -r '.. | .failure_mode_deny? // empty' 2>/dev/null | head -1)
-    [ "$fmd" = "true" ]
+@test "1.3 the OPA call is fail-closed (failOpen: false)" {
+    local fo
+    fo=$(security_policy register-authenticated | jq -r '.spec.extAuth.failOpen')
+    [ "$fo" = "false" ]
 }
 
-@test "1.4 ext_authz timeout is <= 200ms (latency guard)" {
-    local timeout
-    timeout=$(kubectl -n register get envoyfilter opa-ext-authz -o json 2>/dev/null | \
-        jq -r '.. | .timeout? // empty' 2>/dev/null | head -1)
+@test "1.4 the OPA call times out within 200ms (latency guard)" {
+    local timeout ms
+    timeout=$(security_policy register-authenticated | jq -r '.spec.extAuth.timeout // empty')
     [ -n "$timeout" ] || skip "could not extract timeout"
-    # timeout is a string like "0.1s" — extract numeric part.
-    local seconds
-    seconds=$(echo "$timeout" | sed 's/s$//')
-    # Use awk for float comparison.
-    [ "$(echo "$seconds 0.2" | awk '{print ($1 <= $2) ? "ok" : "fail"}')" = "ok" ]
+    # A Gateway API duration such as "100ms" or "1s".
+    case "$timeout" in
+        *ms) ms="${timeout%ms}" ;;
+        *s)  ms=$(( ${timeout%s} * 1000 )) ;;
+        *)   echo "unrecognised duration: $timeout" >&2; false ;;
+    esac
+    [ "$ms" -le 200 ]
 }
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -149,7 +152,7 @@ require_waypoint() {
 
 @test "3.1 authenticated user with recognised role can access protected routes" {
     require_ingress
-    require_waypoint
+    require_proxy
     ensure_token || skip "no JWT available"
 
     run http_status \
@@ -161,7 +164,7 @@ require_waypoint() {
 
 @test "3.2 authenticated GET on standard path succeeds" {
     require_ingress
-    require_waypoint
+    require_proxy
     ensure_token || skip "no JWT available"
 
     run http_status \
@@ -171,13 +174,28 @@ require_waypoint() {
     [[ "$output" =~ ^(200|404)$ ]]
 }
 
+@test "3.3 OPA receives the roles header the token filter wrote (check V-11)" {
+    require_ingress
+    require_proxy
+    ensure_token || skip "no JWT available"
+    local marker headers
+    marker=$(probe_marker)
+    run http_status -H "Authorization: Bearer ${KEYCLOAK_TOKEN}" "${INGRESS}/risk-trees?${marker}"
+    # A 403 here with a valid recognised-role token means OPA ran before the
+    # token filter and saw no x-user-roles.
+    [[ "$output" =~ ^(200|404)$ ]]
+    headers=$(opa_headers_for "$marker")
+    [ -n "$headers" ] || skip "no OPA decision log entry for the request"
+    [ -n "$(echo "$headers" | jq -r '."x-user-roles" // empty')" ]
+}
+
 # ══════════════════════════════════════════════════════════════════════════════
 #  GROUP 4: Unauthenticated access — must be denied
 # ══════════════════════════════════════════════════════════════════════════════
 
 @test "4.1 no JWT on protected route returns 401 or 403" {
     require_ingress
-    require_waypoint
+    require_proxy
 
     run http_status "${INGRESS}/api/protected-resource"
     [[ "$output" =~ ^(401|403)$ ]]
@@ -185,7 +203,7 @@ require_waypoint() {
 
 @test "4.2 expired JWT is rejected" {
     require_ingress
-    require_waypoint
+    require_proxy
     # Craft a JWT with exp=1 (1970-01-01).
     run http_status \
         -H "Authorization: Bearer eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ0ZXN0IiwiZXhwIjoxLCJhdWQiOiJyZWdpc3Rlci1hcGkifQ.invalid" \
@@ -199,7 +217,7 @@ require_waypoint() {
 
 @test "5.1 viewer-only user denied POST on data route" {
     require_ingress
-    require_waypoint
+    require_proxy
     ensure_viewer_token || skip "viewer test user not configured (set KEYCLOAK_VIEWER_USER)"
 
     run http_status \
@@ -214,7 +232,7 @@ require_waypoint() {
 
 @test "5.2 viewer-only user denied PUT" {
     require_ingress
-    require_waypoint
+    require_proxy
     ensure_viewer_token || skip "viewer test user not configured"
 
     run http_status \
@@ -228,7 +246,7 @@ require_waypoint() {
 
 @test "5.3 viewer-only user denied DELETE" {
     require_ingress
-    require_waypoint
+    require_proxy
     ensure_viewer_token || skip "viewer test user not configured"
 
     run http_status \
@@ -240,7 +258,7 @@ require_waypoint() {
 
 @test "5.4 viewer-only user can still GET (read access)" {
     require_ingress
-    require_waypoint
+    require_proxy
     ensure_viewer_token || skip "viewer test user not configured"
 
     run http_status \
@@ -258,7 +276,7 @@ require_waypoint() {
 
 @test "6.1 non-admin user denied on cache clear-all" {
     require_ingress
-    require_waypoint
+    require_proxy
     ensure_token || skip "no JWT available"
 
     # The test user likely has analyst/editor but not team_admin.
@@ -276,7 +294,7 @@ require_waypoint() {
 
 @test "6.2 non-admin user denied on risk-tree cache path" {
     require_ingress
-    require_waypoint
+    require_proxy
     ensure_token || skip "no JWT available"
 
     local roles
@@ -297,7 +315,7 @@ require_waypoint() {
 
 @test "7.1 OPA ConfigMap contains allow.rego policy" {
     local data
-    data=$(kubectl -n register get configmap opa-policy \
+    data=$(kubectl -n opa-system get configmap opa-policy \
         -o jsonpath='{.data.allow\.rego}' 2>/dev/null || echo "")
     [ -n "$data" ]
     echo "$data" | grep -q "default allow := false"
@@ -305,14 +323,14 @@ require_waypoint() {
 
 @test "7.2 OPA policy enforces default deny" {
     local data
-    data=$(kubectl -n register get configmap opa-policy \
+    data=$(kubectl -n opa-system get configmap opa-policy \
         -o jsonpath='{.data.allow\.rego}' 2>/dev/null || echo "")
     echo "$data" | grep -q "default allow := false"
 }
 
 @test "7.3 OPA policy includes viewer write protection" {
     local data
-    data=$(kubectl -n register get configmap opa-policy \
+    data=$(kubectl -n opa-system get configmap opa-policy \
         -o jsonpath='{.data.allow\.rego}' 2>/dev/null || echo "")
     echo "$data" | grep -q "write_methods"
     echo "$data" | grep -q 'role == "viewer"'
@@ -320,7 +338,7 @@ require_waypoint() {
 
 @test "7.4 OPA policy includes admin cache gate" {
     local data
-    data=$(kubectl -n register get configmap opa-policy \
+    data=$(kubectl -n opa-system get configmap opa-policy \
         -o jsonpath='{.data.allow\.rego}' 2>/dev/null || echo "")
     echo "$data" | grep -q "is_cache_admin_path"
     echo "$data" | grep -q '"team_admin"'
@@ -329,14 +347,13 @@ require_waypoint() {
 # ══════════════════════════════════════════════════════════════════════════════
 #  GROUP 8: ROPC L2 — behavioural rejection test
 #
-#  Defence-in-depth layer 2 for ROPC (see THREAT-CATALOG.md):
+#  Defence-in-depth layer 2 for ROPC:
 #    L1 (conftest)  — static: blocks ROPC in production realm JSON before commit
 #    L2 (this test) — behavioural: verifies live Keycloak rejects ROPC grant
 #    L3 (Helm)      — structural: production values.yaml references prod realm JSON
 #
 #  This test targets the PRODUCTION realm. It will skip when only the dev realm
-#  is deployed (local k3d). Verify it passes after switching to prod realm on
-#  Hetzner — see K3S-GITOPS-BOOTSTRAP.md §7 post-deploy checklist.
+#  is deployed (local k3d), and runs against a hosted cluster on the prod realm.
 # ══════════════════════════════════════════════════════════════════════════════
 
 @test "8.1 ROPC grant_type=password rejected by production realm" {

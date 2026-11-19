@@ -1,0 +1,23 @@
+# The edge proxy's destinations. register is default-deny in both directions,
+# so the proxy pods may connect only to the five destinations named here.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: allow-egress-gateway, namespace: register }
+spec:
+  podSelector: { matchLabels: { gateway.envoyproxy.io/owning-gateway-name: register-ingress } }
+  policyTypes: [Egress]
+  egress:
+    - to: [{ podSelector: { matchLabels: { app.kubernetes.io/name: frontend } } }]
+      ports: [{ protocol: TCP, port: 8080 }]
+    - to: [{ podSelector: { matchLabels: { app.kubernetes.io/name: register } } }]
+      ports: [{ protocol: TCP, port: 8090 }]
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: opa-system } }
+          podSelector: { matchLabels: { app.kubernetes.io/name: opa } }
+      ports: [{ protocol: TCP, port: 9191 }]
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: infra } }
+          podSelector: { matchLabels: { app.kubernetes.io/name: keycloak } }
+      ports: [{ protocol: TCP, port: 8080 }]
+    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: envoy-gateway-system } } }]
+      ports: [{ protocol: TCP, port: 18000 }]   # the grpc port of the envoy-gateway Service, which sends the proxy its configuration

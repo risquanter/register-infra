@@ -5,8 +5,8 @@ metadata:
   namespace: argocd
   annotations:
     # Bootstrap ordering (app-of-apps sync waves):
-    #   0 namespaces → 1 kyverno → 2 postgresql
-    #   → 3 keycloak/spicedb/opa/mesh-policy → 4 register/irmin/frontend
+    #   0 namespaces → 2 postgresql
+    #   → 3 keycloak/spicedb/register-db/opa/edge-policy → 4 register/irmin/frontend
     # Wave 0: namespaces must exist — WITH PSS labels and LimitRange — before
     # any other app syncs. ArgoCD's Application health check, set in the
     # platform module's ArgoCD release, makes the root Application wait for

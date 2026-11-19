@@ -1,0 +1,10 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: register-ingress-tls
+  namespace: register
+spec:
+  secretName: register-ingress-tls
+  issuerRef: { name: selfsigned-local, kind: ClusterIssuer }
+  commonName: localhost
+  dnsNames: [localhost, register.local]

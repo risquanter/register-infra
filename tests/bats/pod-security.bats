@@ -158,7 +158,7 @@ pod_specs() {
 # TRIVY-OVERLAP: Trivy NSA 1.1 "Immutable container file systems" + config KSV-0014 cover this.
 @test "3.1 OPA container has readOnlyRootFilesystem" {
     local value
-    value=$(kubectl -n register get pods -l app.kubernetes.io/name=opa -o json 2>/dev/null | \
+    value=$(kubectl -n opa-system get pods -l app.kubernetes.io/name=opa -o json 2>/dev/null | \
         jq -r '.items[0].spec.containers[0].securityContext.readOnlyRootFilesystem' 2>/dev/null || echo "")
     [ "$value" = "true" ]
 }
@@ -263,4 +263,38 @@ pod_specs() {
 
 @test "5.4 LimitRange exists in opa-system namespace" {
     kubectl -n opa-system get limitrange default-limits -o name
+}
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  GROUP 6: The edge proxy runs under the restricted level (check V-5)
+# ══════════════════════════════════════════════════════════════════════════════
+
+@test "6.1 the edge proxy pod is running in the register namespace" {
+    local count
+    count=$(kubectl -n register get pods \
+        -l gateway.envoyproxy.io/owning-gateway-name=register-ingress \
+        --field-selector=status.phase=Running -o name 2>/dev/null | wc -l)
+    [ "$count" -gt 0 ]
+}
+
+@test "6.2 no pod creation in register, opa-system or envoy-gateway-system was refused by Pod Security" {
+    local ns events
+    for ns in register opa-system envoy-gateway-system; do
+        events=$(kubectl -n "$ns" get events --field-selector reason=FailedCreate \
+            -o jsonpath='{range .items[*]}{.message}{"\n"}{end}' 2>/dev/null | grep -c 'violates PodSecurity' || true)
+        [ "$events" = "0" ] || { echo "PodSecurity refusals in $ns" >&2; false; }
+    done
+}
+
+@test "6.3 the edge proxy pod declares the RuntimeDefault seccomp profile itself (EGC-D-7)" {
+    local profile
+    profile=$(kubectl -n register get pods \
+        -l gateway.envoyproxy.io/owning-gateway-name=register-ingress \
+        -o jsonpath='{.items[0].spec.securityContext.seccompProfile.type}' 2>/dev/null)
+    [ "$profile" = "RuntimeDefault" ]
+}
+
+@test "6.4 no admission controller mutates pods in register" {
+    [ -z "$(kubectl get mutatingwebhookconfigurations -o name 2>/dev/null | grep -i kyverno)" ]
+    ! kubectl get namespace kyverno >/dev/null 2>&1
 }
