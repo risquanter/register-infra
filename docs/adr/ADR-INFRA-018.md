@@ -24,10 +24,13 @@ The external `Gateway` uses the Envoy Gateway `GatewayClass`. Each class of path
 
 ```
 route                    paths                                   SecurityPolicy
+register-static          GET of /, /assets/ prefix, /config.json authorization: Allow every client address
 register-public          /w/ prefix, /workspaces, /health        jwt optional + extAuth
 register-admin           /admin, /admin/ prefix                  authorization: defaultAction Deny
 register-authenticated   / prefix (everything else)              jwt required + Allow any validated token + extAuth
 ```
+
+`register-static` serves the SPA's own build files, which the browser loads before it holds a token in every authorization mode. It sends only to `frontend:8080`, carries no token check and calls no OPA, so an OPA outage leaves the page loadable and refuses only the data calls.
 
 Each rule names the backend that serves it: `register:8090` for the API paths and `frontend:8080` for files and browser navigation (ADR-INFRA-007 §2). OPA runs in `opa-system` (ADR-INFRA-002 §4), and the SecurityPolicies name its Service there under a `ReferenceGrant`.
 

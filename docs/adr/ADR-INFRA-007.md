@@ -117,6 +117,8 @@ spec:
 
 Both rules for `/w/` are on one route, so one `SecurityPolicy` covers both. The `Accept` header selects the backend and no check.
 
+The SPA's own files are public too. The shell at `/`, the bundles and fonts under `/assets/` and `/config.json` are loaded before the browser holds a token, in every authorization mode. They are served by a separate route, `register-static`, which matches only `GET` of those three paths, sends only to `frontend:8080`, and validates no token and calls no OPA. Keeping them off `register-public` leaves the public paths that carry workspace data unchanged, and an OPA outage then refuses the data calls without blanking the page. Nothing that carries workspace data may be served under these paths.
+
 ### 4. Container Image Lives in the register Repo
 
 The frontend image is a multi-stage build: Node build stage produces `index.html` and static assets; the runtime stage copies them into an nginx base image alongside a baked-in `nginx.conf`.
@@ -216,7 +218,7 @@ nginxConf: |
 | `risquanter/register` → `containers/prod/Dockerfile.frontend-prod` | Multi-stage image: Node build + nginx runtime + nginx.conf |
 | `infra/helm/frontend/` | Helm chart: Deployment, Service, ServiceAccount, NetworkPolicy |
 | `infra/argocd/apps/frontend.yaml` | ArgoCD Application for the frontend chart |
-| `infra/k8s/gateway/` | `Gateway`, `HTTPRoute` and `SecurityPolicy` resources; `register-public` serves `/w/*`; each rule names `frontend` or `register` as its backend |
+| `infra/k8s/gateway/` | `Gateway`, `HTTPRoute` and `SecurityPolicy` resources; `register-public` serves `/w/*`; `register-static` serves the SPA's shell, `/assets/` and `/config.json`; each rule names `frontend` or `register` as its backend |
 | `infra/k8s/network-policy/register.yaml` | The register server's port 8090 admitted from the edge proxy pods only |
 | `infra/secrets/` | cert-manager `ClusterIssuer` + `Certificate` for the domain |
 

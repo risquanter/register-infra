@@ -22,7 +22,7 @@ records the traps that live between them.
 | JWT validation | Envoy Gateway proxy (`SecurityPolicy` `jwt` + remote JWKS) | Application code |
 | Identity header injection | `SecurityPolicy` `jwt.providers[].claimToHeaders` | Application code |
 | Identity header stripping | `ClientTrafficPolicy` `earlyRequestHeaders.remove` on the Gateway (before routing) | `HTTPRoute` `RequestHeaderModifier`; a `SecurityPolicy` Deny rule |
-| Path classes (public / denied / token required) | One `HTTPRoute` per class, each with exactly one `SecurityPolicy` | A second `SecurityPolicy` on the same route |
+| Path classes (SPA files / public / denied / token required) | One `HTTPRoute` per class, each with exactly one `SecurityPolicy` | A second `SecurityPolicy` on the same route |
 | Backend choice (file server or API server), including the `Accept` split on `/w/` | `HTTPRoute` rules | The frontend's nginx config, in the cluster |
 | Filter order (ext_authz after rbac) | `EnvoyProxy` `filterOrder`, referenced from the Gateway | Envoy Gateway's default order |
 | Coarse authorization gate | OPA ext_authz (`allow.rego`), called from the `SecurityPolicy` `extAuth` | Application service layer |
@@ -55,7 +55,7 @@ records the traps that live between them.
 | OPA reads `x-user-roles` header via `json.unmarshal` | `allow.rego` role extraction | ADR-INFRA-009 §2 |
 | `deny` conditions integrated via `not denied` inside `allow` | `allow.rego` decision path | ADR-INFRA-009 §3 |
 | `failOpen: false` with consequence comment referencing ADR-INFRA-002 | Every `SecurityPolicy` `extAuth` | ADR-INFRA-002 §3 |
-| Three routes: `register-public` (`jwt.optional`), `register-admin` (`defaultAction: Deny`, `/admin` exact + `/admin/` prefix), `register-authenticated` (token required) | `register` edge policy | ADR-INFRA-007 §3, ADR-INFRA-018 §1 |
+| Four routes: `register-static` (`GET` of `/`, `/assets/` prefix, `/config.json` to `frontend:8080`; no token check, no OPA), `register-public` (`jwt.optional`), `register-admin` (`defaultAction: Deny`, `/admin` exact + `/admin/` prefix), `register-authenticated` (token required) | `register` edge policy | ADR-INFRA-007 §3, ADR-INFRA-018 §1 |
 | API paths (`/w/` without `text/html` in `Accept`, `/workspaces`, `/distribution`, `/health`, `/docs`) routed to `register:8090`; `/w/` with `text/html` and every other path to `frontend:8080` | The rules of the three routes | ADR-INFRA-007 §2, §3 |
 | Register's port 8090 admitted from the edge proxy pods only | `infra/k8s/network-policy/register.yaml` | ADR-INFRA-007 §1 |
 | OPA in `opa-system`: its own default-deny, DNS egress, port 9191 admitted from the edge proxy pods; a `ReferenceGrant` there for the SecurityPolicies in `register`; `opa-system` in Envoy Gateway's watch list | `infra/k8s/network-policy/opa-system.yaml`, `infra/k8s/gateway/referencegrant.yaml`, the platform module's Envoy Gateway release | ADR-INFRA-002 §4, ADR-INFRA-018 §3 |

@@ -1,6 +1,6 @@
 # PLAN-EGC — Envoy Gateway cluster: edge enforcement by Envoy Gateway, east-west control by Cilium
 
-**Status:** Approved 2026-11-17. Phases 0a, 0b and 1 done; phase 2 next. Ruled: EGC-D-1, EGC-D-2, EGC-D-3, EGC-D-4, EGC-D-7, EGC-D-8, EGC-D-9, EGC-D-10, EGC-D-11, EGC-D-12, EGC-D-13, EGC-D-14, EGC-D-15, EGC-D-16, EGC-D-17, EGC-D-18. Open: EGC-D-5, which can be ruled only after check V-2. Phase 0a's two approvals, the test disposition and the AppProject whitelist change, were given on 2026-11-17.
+**Status:** Approved 2026-11-17. Phases 0a, 0b and 1 done; phase 2 next. Ruled: EGC-D-1, EGC-D-2, EGC-D-3, EGC-D-4, EGC-D-7, EGC-D-8, EGC-D-9, EGC-D-10, EGC-D-11, EGC-D-12, EGC-D-13, EGC-D-14, EGC-D-15, EGC-D-16, EGC-D-17, EGC-D-18, EGC-D-19, EGC-D-20. Open: EGC-D-5, which can be ruled only after check V-2. Phase 0a's two approvals, the test disposition and the AppProject whitelist change, were given on 2026-11-17.
 **Written:** 2026-11-14
 **Replaces:** `docs/archive/plans/ARCHIVE-PLAN-EGC-ENVOY-GATEWAY-CLUSTER.md`. That document holds the options each ruled decision was chosen from. This plan states the rulings and does not repeat the options.
 **Order:** this plan is the first of three in this repository. `docs/plans/PLAN-TLS-TRANSPORT-SECURITY.md` follows it and `docs/plans/PLAN-KATA-RUNTIME.md` follows that.
@@ -86,7 +86,7 @@ metadata:
 spec:
   gatewayClassName: eg
   infrastructure:
-    parametersRef:                   # the EnvoyProxy below, which sets the filter order
+    parametersRef:                   # the EnvoyProxy register-proxy, which sets the filter order
       group: gateway.envoyproxy.io
       kind: EnvoyProxy
       name: register-proxy
@@ -99,7 +99,7 @@ spec:
       tls:
         mode: Terminate
         certificateRefs:
-          - name: register-ingress-tls   # the Secret of the Certificate below
+          - name: register-ingress-tls   # the Secret of the Certificate register-ingress-tls
 ```
 
 ```yaml
@@ -142,7 +142,7 @@ metadata:
 spec:
   filterOrder:
     - name: envoy.filters.http.ext_authz     # OPA runs after the token is validated and the
-      after: envoy.filters.http.rbac         # authorization rule has passed, as at the waypoint today
+      after: envoy.filters.http.rbac         # authorization rule has passed
   provider:
     type: Kubernetes
     kubernetes:
@@ -228,8 +228,7 @@ spec:
     - { group: gateway.networking.k8s.io, kind: HTTPRoute, name: register-public }
   jwt:
     optional: true                 # no token is accepted; a token that is present must be valid.
-                                   # Today's RequestAuthentication behaves the same on these paths,
-                                   # and the identity modes need x-user-id on /w/ and /workspaces.
+                                   # The identity modes need x-user-id on /w/ and /workspaces.
     providers:
       - name: keycloak
         issuer: "http://keycloak.infra.svc.cluster.local/realms/register"
@@ -245,12 +244,12 @@ spec:
       # grpcPort in infra/helm/opa/values.yaml. The ReferenceGrant in opa-system
       # permits this reference (ADR-INFRA-002 §4).
       backendRefs: [{ name: opa, namespace: opa-system, port: 9191 }]
-    timeout: 100ms                                  # the 0.1s of today's ext-authz-filter.yaml
+    timeout: 100ms                                  # chosen value: a stalled OPA call fails after 100 ms
     # failOpen: false means OPA unavailability → 403, not allow.
     # Consequence: OPA must have ≥2 replicas + PDB (ADR-INFRA-002).
     failOpen: false
     bodyToExtAuth:
-      maxRequestBytes: 8192                         # the with_request_body size of today's filter
+      maxRequestBytes: 8192                         # chosen value: the most of a request body OPA receives
 ```
 
 ```yaml
@@ -263,6 +262,7 @@ metadata:
 spec:
   parentRefs: [{ name: register-ingress }]
   rules:
+    # The policy below refuses every request, so this backend is never reached.
     - matches:
         - path: { type: Exact, value: /admin }
         - path: { type: PathPrefix, value: /admin/ }
@@ -319,7 +319,7 @@ spec:
         claimToHeaders:
           - { claim: sub,                header: x-user-id }
           - { claim: email,              header: x-user-email }
-          - { claim: realm_access.roles, header: x-user-roles }   # an array claim, see check V-2
+          - { claim: realm_access.roles, header: x-user-roles }   # an array claim
   authorization:
     defaultAction: Deny
     rules:
@@ -328,8 +328,10 @@ spec:
         principal:
           jwt:
             provider: keycloak
-            scopes: []            # a validated token is the whole condition, as requestPrincipals: ["*"] is today
-  extAuth:                        # the same OPA call as on the public route; replaces infra/k8s/opa/ext-authz-filter.yaml
+            claims:               # every token the keycloak provider accepts carries this issuer
+              - name: iss
+                values: ["http://keycloak.infra.svc.cluster.local/realms/register"]
+  extAuth:                        # the same OPA call as on the public route
     grpc:
       backendRefs: [{ name: opa, namespace: opa-system, port: 9191 }]
     timeout: 100ms
@@ -360,6 +362,53 @@ spec:
 The grant is required by `internal/gatewayapi/validate.go` at `v1.9.3`, which refuses a backend in another namespace with "Backend ref to %s %s/%s not permitted by any ReferenceGrant.". The controller resolves the Service only because `opa-system` is in its watch list (§3.5). `internal/provider/kubernetes/kubernetes.go` caches Services, EndpointSlices and ConfigMaps for the watched namespaces and its own. The version `v1beta1` is not read from the CRDs Envoy Gateway v1.9.3 installs. Check V-18 reads the version they serve, and the manifest takes that one.
 
 The admin route keeps `frontend:8080` as its backend. Its policy refuses every request, so the backend is never reached.
+
+**The SPA's own files (EGC-D-20, phase 2).** The browser loads the shell at `/`, the bundles and fonts Vite writes under `/assets/` (register's `modules/app/dist/index.html` names `/assets/index-….js` and `/assets/index-….css`) and `/config.json`, which `AppConfigState.scala` fetches at start. It loads them before it holds a token, in every authorization mode. Under the three routes above they fall to `register-authenticated` and get 401. A fourth route serves them:
+
+```yaml
+# infra/k8s/gateway/httproute-static.yaml  (new)
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: register-static
+  namespace: register
+spec:
+  parentRefs: [{ name: register-ingress }]
+  rules:
+    # The SPA's own build files: its shell at /, the bundles and fonts Vite
+    # writes under /assets/, and /config.json, which nginx writes at start. The
+    # browser loads them before it holds a token, in every authorization mode,
+    # and none of them carries workspace data (ADR-INFRA-007 §3).
+    - matches:
+        - path: { type: Exact, value: / }
+          method: GET
+        - path: { type: PathPrefix, value: /assets/ }
+          method: GET
+        - path: { type: Exact, value: /config.json }
+          method: GET
+      backendRefs: [{ name: frontend, port: 8080 }]
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: register-static
+  namespace: register
+spec:
+  targetRefs:
+    - { group: gateway.networking.k8s.io, kind: HTTPRoute, name: register-static }
+  # No token check and no OPA call: the route serves public build output only.
+  # The rule admits every client address, so the route still carries exactly one
+  # policy, and a request this route does not match falls to another route.
+  authorization:
+    defaultAction: Deny
+    rules:
+      - name: any-client
+        action: Allow
+        principal:
+          clientCIDRs: ["0.0.0.0/0", "::/0"]
+```
+
+Gateway API ranks an `Exact` match and a longer prefix above the `/` prefix of `register-authenticated`, so these three paths reach `register-static`. Any other method on them, and every other path, still reaches the route it reached before. A server-side dry run accepted both objects on 2026-11-18.
 
 The token settings appear in two policies, because a route takes one policy and two routes need them. Both carry the `issuer-sync` annotation of ADR-INFRA-001 §2.
 
@@ -583,6 +632,8 @@ The `HETZNER NOTE` of today's rule is kept as its last comment paragraph.
 
 ```yaml
 # infra/k8s/network-policy/envoy-gateway.yaml  (new)
+# The edge proxy's destinations. register is default-deny in both directions,
+# so the proxy pods may connect only to the five destinations named here.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: { name: allow-egress-gateway, namespace: register }
@@ -603,7 +654,7 @@ spec:
           podSelector: { matchLabels: { app.kubernetes.io/name: keycloak } }
       ports: [{ protocol: TCP, port: 8080 }]
     - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: envoy-gateway-system } } }]
-      ports: [{ protocol: TCP, port: 18000 }]   # Envoy Gateway's configuration port; read from its Service in check V-16
+      ports: [{ protocol: TCP, port: 18000 }]   # the grpc port of the envoy-gateway Service, which sends the proxy its configuration
 ```
 
 The `envoy-gateway-system` namespace gets no policy from this plan. No policy selects the controller pod, so it accepts the proxy's connection, as the pods of `cert-manager` and `kube-system` accept theirs today.
@@ -1115,7 +1166,17 @@ deny contains msg if {
 	rule := input.spec.authorization.rules[_]
 	rule.action == "Allow"
 	not rule.principal.jwt
+	not is_static_route_policy
 	msg := sprintf("SecurityPolicy '%s' rule '%s' allows without a jwt principal", [input.metadata.name, rule.name])
+}
+
+# The static route serves the SPA's own build files to callers with no token
+# (ADR-INFRA-007 §3). Its policy is the one that admits them, and it carries
+# no token check and no OPA call.
+is_static_route_policy if {
+	input.spec.targetRefs[_].name == "register-static"
+	not input.spec.jwt
+	not input.spec.extAuth
 }
 
 # The token filter writes the identity headers before authorization runs, so a
@@ -1136,8 +1197,8 @@ deny contains msg if {
 ```rego
 # tests/conftest/policy/httproute.rego  (new)
 # ── Conftest policy: httproute.rego ────────────────────────────────────────────
-# Verifies the HTTPRoutes that divide the edge's paths into public, denied and
-# authenticated (ADR-INFRA-007 §3, ADR-INFRA-018).
+# Verifies the HTTPRoutes that divide the edge's paths into the SPA's files,
+# public, denied and authenticated (ADR-INFRA-007 §3, ADR-INFRA-018).
 #
 # Run: conftest test infra/k8s/gateway/ -p tests/conftest/policy/
 # ──────────────────────────────────────────────────────────────────────────────
@@ -1196,6 +1257,38 @@ deny contains msg if {
 	match := rule.matches[_]
 	not html_accept in object.get(match, "headers", [])
 	msg := sprintf("HTTPRoute register-public sends %v to the frontend without the Accept match %v", [match.path, html_accept])
+}
+
+# The static route serves only the SPA's own files, only on GET, only from the
+# frontend. A wider match would serve another path with no token required.
+static_matches := {
+	{"type": "Exact", "value": "/"},
+	{"type": "PathPrefix", "value": "/assets/"},
+	{"type": "Exact", "value": "/config.json"},
+}
+
+deny contains msg if {
+	input.kind == "HTTPRoute"
+	input.metadata.name == "register-static"
+	match := input.spec.rules[_].matches[_]
+	not match.path in static_matches
+	msg := sprintf("HTTPRoute register-static matches %v, which is not one of the SPA paths %v", [match.path, static_matches])
+}
+
+deny contains msg if {
+	input.kind == "HTTPRoute"
+	input.metadata.name == "register-static"
+	match := input.spec.rules[_].matches[_]
+	object.get(match, "method", "") != "GET"
+	msg := sprintf("HTTPRoute register-static matches %v without method GET", [match.path])
+}
+
+deny contains msg if {
+	input.kind == "HTTPRoute"
+	input.metadata.name == "register-static"
+	ref := input.spec.rules[_].backendRefs[_]
+	ref.name != "frontend"
+	msg := sprintf("HTTPRoute register-static sends to %s — it sends only to the frontend", [ref.name])
 }
 
 # Every route attaches to the one front door.
@@ -1415,7 +1508,7 @@ is_gateway_front_door if {
 	input.metadata.name == "allow-ingress-gateway-from-world"
 	input.spec.endpointSelector.matchLabels["gateway.envoyproxy.io/owning-gateway-name"] == "register-ingress"
 	ports := {p.port | p := input.spec.ingress[_].toPorts[_].ports[_]}
-	ports == {"10443"} # Envoy Gateway serves listener 443 from container port 10443 (check V-17)
+	ports == {"10443"} # Envoy Gateway serves listener 443 from container port 10443
 }
 ```
 
@@ -1585,7 +1678,7 @@ Group 1 inspected the waypoint's configuration dump. It is replaced by the state
 
 @test "1.3 every SecurityPolicy is accepted, none conflicted (check V-12)" {
     local p
-    for p in register-public register-authenticated register-admin-deny; do
+    for p in register-static register-public register-authenticated register-admin-deny; do
         policy_accepted securitypolicy "$p" || { echo "not accepted: $p" >&2; false; }
     done
 }
@@ -2056,7 +2149,8 @@ The suite checks EGC-D-9 over the ingress. Its first test is the one ADR-INFRA-0
 # The edge sends API calls to the register server and everything else to the
 # frontend (ADR-INFRA-007 §2). The list of API paths also exists in the
 # frontend image's nginx configuration, which Docker Compose uses; group 1
-# fails when the two lists differ.
+# fails when the two lists differ. Group 4 checks that the SPA's own files load
+# without a token (ADR-INFRA-007 §3).
 #
 # Prerequisites: kubectl configured against a live cluster; the edge reachable
 # at INGRESS.
@@ -2151,6 +2245,38 @@ edge_register_paths() {
 ```
 
 `edge-routing.bats` joins the suites `tests/run-regression.sh` runs in strict mode.
+
+`edge-routing.bats` gains group 4, the static route of EGC-D-20 over the ingress:
+
+```bash
+# ══════════════════════════════════════════════════════════════════════════════
+#  GROUP 4: the SPA's own files need no token
+# ══════════════════════════════════════════════════════════════════════════════
+
+@test "4.1 the SPA shell and /config.json load without a token" {
+    require_ingress
+    [ "$(curl -sk -o /dev/null -w '%{http_code}' --max-time 10 "${INGRESS}/")" = "200" ]
+    [ "$(curl -sk -o /dev/null -w '%{http_code}' --max-time 10 "${INGRESS}/config.json")" = "200" ]
+}
+
+@test "4.2 every bundle the shell names under /assets/ loads without a token" {
+    require_ingress
+    local assets a
+    assets=$(curl -sk --max-time 10 "${INGRESS}/" | grep -o '/assets/[^"]*' | sort -u)
+    [ -n "$assets" ] || skip "the shell names no /assets/ file"
+    for a in $assets; do
+        [ "$(curl -sk -o /dev/null -w '%{http_code}' --max-time 10 "${INGRESS}${a}")" = "200" ] \
+            || { echo "not served without a token: $a" >&2; false; }
+    done
+}
+
+@test "4.3 a request other than GET to / still needs a token" {
+    require_ingress
+    [ "$(curl -sk -o /dev/null -w '%{http_code}' --max-time 10 -X POST "${INGRESS}/")" = "401" ]
+}
+```
+
+`header-security.bats` test 1.3 names `register-static` in its list of SecurityPolicies, so the four policies are checked as accepted.
 
 #### `tests/bats/spicedb.bats`
 
@@ -2893,7 +3019,7 @@ Each phase from 1 to 5 adds the steps of its fresh bring-up to `docs/plans/EGC-B
 | 0a | Write ADR-INFRA-018 (§5). Amend the records §5 lists. Update `.claude/skills/infra-adr-constraints/SKILL.md` for each of them, and the four other infra skills that name mesh resources. Archive ADR-INFRA-008 and amend ADR-INFRA-003, 012, 014 and 016 per EGC-D-7. Write `docs/plans/EGC-TEST-DISPOSITION.md` (new): one row for each rule in the four conftest policies this plan deletes and for each test in the BATS suites it deletes or rewrites, marked kept, moved to a named new test, or retired with its reason. Present that document and the AppProject whitelist change of phase 2 for approval. They are decision triggers 8 and 1 of the working protocol. Record the amendment of register's ADR-012 as a task in `register/docs/dev/TODO.md`. | records merged; the disposition and the whitelist change approved |
 | 0b | Inventory the current cluster and remove it. Record `k3d cluster list`, `helm list -A`, `kubectl get ns`, `kubectl get crd \| grep -E 'istio\|gateway'`, `kubectl -n argocd get applications` and `terraform -chdir=infra/terraform/envs/local state list` in `docs/plans/EGC-PHASE-0B-INVENTORY.md` (new). Then `terraform -chdir=infra/terraform/envs/local destroy`, `k3d cluster delete` and `k3d registry delete` for what Terraform did not own, and `docker volume ls` for leftover volumes. | `k3d cluster list` is empty, `docker ps` shows no k3d container, the Terraform state is empty |
 | 1 | Platform: the Terraform module per §3.5 and §3.3, with `opa-system` in Envoy Gateway's watch list, k3s without kube-proxy in both environments, `mise.toml` without istioctl, the namespaces chart without `meshEnroll` and without the `kyverno` entry, with the `opa-system` and `cert-manager` entries and the comments naming the watch list. The Hetzner installer fetched at the pinned tag and checked by SHA-256 (§3.13). `mtls-enforcement.bats` is replaced by `encryption.bats`, which asserts WireGuard here and is extended by PLAN-TLS. The versions, provider pins, Helm provider 3.x form, `ImageUpdater` resource and toolchain pins of §3.13 (EGC-D-12), with the cluster of the first apply destroyed before the next. This is the first apply of `infra/terraform/envs/local`: the directory held no state, and the previous cluster was built by hand. | `mise run tf:apply local` succeeds; `cilium status` reports `KubeProxyReplacement: True` and `Encryption: Wireguard`; V-8, V-22, V-23 and the `cilium status` half of V-6 pass; `encryption.bats` green. The `curl` half of V-6 needs the Gateway and closes with phase 2 |
-| 2 | Edge: the manifests of §3.2 under `infra/k8s/gateway/`, with the backends of EGC-D-9, the access-log format and the `ReferenceGrant`; `infra/k8s/istio/` and `infra/k8s/opa/ext-authz-filter.yaml` deleted. OPA moves to `opa-system` (EGC-D-10): its Application's destination and `infra/k8s/network-policy/opa-system.yaml`. The AppProject whitelists as approved in phase 0a: the Istio kinds and the `istio-system` destination leave, `SecurityPolicy`, `ClientTrafficPolicy`, `EnvoyProxy` and `ReferenceGrant` join the namespace list, `opa-system` joins the destinations, and `GatewayClass` joins the cluster list. The edge path's network rules of §3.3, without which no request reaches the application over the ingress: `allow-ingress-gateway-from-world`, `allow-egress-gateway` in `envoy-gateway.yaml`, `allow-ingress-frontend-from-gateway`, `allow-ingress-register-from-gateway` and `allow-ingress-keycloak-from-gateway`. The ArgoCD objects of §3.7. `edge-routing.bats` per §3.9. The watch-list check of §3.8 (EGC-D-17) and the k3d network removal of §3.5 (EGC-D-18). Kyverno removed per EGC-D-7: its Application, its AppProject, the ClusterPolicy, `kyvernopolicy.rego` and its line in `run-regression.sh`. The conftest policies of §3.8 replace `envoyfilter.rego`, `peerauthentication.rego`, `requestauthentication.rego` and `authorizationpolicy.rego`, `ciliumnetworkpolicy.rego` recognises the new front door, and `run-regression.sh` runs them. `header-security.bats`, `opa-authz.bats`, `admin-path-deny.bats`, `pod-security.bats` and the helper change per §3.9. | V-1, V-2, V-3, V-5, V-6, V-9, V-10 to V-15 and V-17 to V-20, V-24 and V-25 pass; EGC-D-5 is ruled; those five suites and `mise run test:static` green |
+| 2 | Edge: the manifests of §3.2 under `infra/k8s/gateway/`, with the backends of EGC-D-9, the access-log format and the `ReferenceGrant`; `infra/k8s/istio/` and `infra/k8s/opa/ext-authz-filter.yaml` deleted. OPA moves to `opa-system` (EGC-D-10): its Application's destination and `infra/k8s/network-policy/opa-system.yaml`. The AppProject whitelists as approved in phase 0a: the Istio kinds and the `istio-system` destination leave, `SecurityPolicy`, `ClientTrafficPolicy`, `EnvoyProxy` and `ReferenceGrant` join the namespace list, `opa-system` joins the destinations, and `GatewayClass` joins the cluster list. The edge path's network rules of §3.3, without which no request reaches the application over the ingress: `allow-ingress-gateway-from-world`, `allow-egress-gateway` in `envoy-gateway.yaml`, `allow-ingress-frontend-from-gateway`, `allow-ingress-register-from-gateway` and `allow-ingress-keycloak-from-gateway`. The ArgoCD objects of §3.7. `edge-routing.bats` per §3.9. The watch-list check of §3.8 (EGC-D-17) and the k3d network removal of §3.5 (EGC-D-18). The static route of §3.2 (EGC-D-20). Kyverno removed per EGC-D-7: its Application, its AppProject, the ClusterPolicy, `kyvernopolicy.rego` and its line in `run-regression.sh`. The conftest policies of §3.8 replace `envoyfilter.rego`, `peerauthentication.rego`, `requestauthentication.rego` and `authorizationpolicy.rego`, `ciliumnetworkpolicy.rego` recognises the new front door, and `run-regression.sh` runs them. `header-security.bats`, `opa-authz.bats`, `admin-path-deny.bats`, `pod-security.bats` and the helper change per §3.9. | V-1, V-2, V-3, V-5, V-6, V-9, V-10 to V-15 and V-17 to V-20, V-24 and V-25 pass; EGC-D-5 is ruled; those five suites and `mise run test:static` green |
 | 3 | East-west: the removals of §3.3 in `register.yaml`, `infra.yaml` and `argocd.yaml`, and `allow-ingress-intra-namespace`. `network-isolation.bats` and `health-probes.bats` change per §3.9. `ciliumnetworkpolicy.rego` loses its rules on the probe address. The files of §3.10. | V-4, V-7 and V-16 pass; those two suites and `mise run test:static` green |
 | 4 | OPA, SpiceDB and PostgreSQL: `allow.rego` changed only if EGC-D-5 requires it; EGC-D-4 implemented; workspace records in PostgreSQL per §3.12 (EGC-D-8), with the two Secrets applied by hand before the sync. | `tests/opa/allow_test.rego` green; `spicedb*.bats` green; V-21 passes |
 | 5 | The whole suite in strict mode. `tests/run-regression.sh` without its Istio steps. Every row of `EGC-TEST-DISPOSITION.md` is checked against the suites as they now stand. | `mise run test` green in strict mode |
@@ -2960,6 +3086,10 @@ The `infra-adr-constraints` skill restates rules from ADR-INFRA-004, 007, 009, 0
 **EGC-D-17 — ruled 2026-11-18: a static check compares the watch list with the namespaces chart.** A namespace added to Envoy Gateway's watch list without an entry in `infra/helm/namespaces/values.yaml` is created bare and never labelled, and nothing fails. `tests/conftest/policy/combined/watchlist.rego` (§3.8) fails the static tier on that case, before anything is deployed. It lands in phase 2.
 
 **EGC-D-18 — ruled 2026-11-18: the local environment's destroy removes the k3d network.** `terraform destroy` left the network `k3d-<cluster_name>`, and the next apply needed a manual `docker network rm`. `null_resource.k3d_network` (§3.5) removes it after the registry is deleted, so the tutorial run of phase 6 starts from a clean destroy. It lands in phase 2.
+
+**EGC-D-19 — ruled 2026-11-18: the authenticated route's Allow rule matches the issuer claim.** The plan first wrote the rule's principal as `jwt: { provider: keycloak, scopes: [] }`. Envoy Gateway v1.9.3 refuses it: its CRD requires "at least one of claims or scopes", and `scopes` needs at least one item (server-side dry run, 2026-11-18). The principal matches the claim `iss` against the issuer the `keycloak` provider validates, so every validated token matches and `defaultAction: Deny` stays. Dropping the `authorization` block would also refuse a missing token, but it would leave the policy without the Deny that holds if the token is later made optional.
+
+**EGC-D-20 — ruled 2026-11-18: a fourth route serves the SPA's own files without a token.** The three routes left `/`, `/assets/…` and `/config.json` on `register-authenticated`, so a browser without a token got 401 for the files it needs to start, in every authorization mode. Two options were weighed: a separate route `register-static` with no token check and no OPA call (A), or the same paths added to `register-public` (B). B would have sent every asset request through OPA, widened `allow.rego` and the public path set, and let an OPA outage blank the page. A was chosen. ADR-INFRA-007 §3, ADR-INFRA-018 §1, `infra-adr-constraints` and `infra-security-review` Pass S2 state the fourth route. §3.2 holds the manifest, §3.8 the two rule changes, §3.9 group 4 of `edge-routing.bats`.
 
 **EGC-D-5 — open: the format of the roles header.**
 The claim `realm_access.roles` is an array. `allow.rego` parses the header `x-user-roles` as a JSON array. Whether Envoy Gateway writes an array claim as a JSON array string is unverified, and check V-2 settles it. If it does, there is nothing to decide. If it does not, the options are to change `allow.rego` to the form Envoy Gateway writes, or to map the roles to a single-valued claim in the Keycloak realm (`infra/helm/keycloak/realms/*.json`). The options are weighed when the emitted form is known.

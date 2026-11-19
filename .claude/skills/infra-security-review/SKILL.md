@@ -159,7 +159,11 @@ deviation silently breaks the entire identity model.*
   `register-public` matches only `/w/` (prefix), `/workspaces` and `/health`
   (exact). `register-admin` matches `/admin` exact *and* `/admin/` prefix — a
   prefix of `/admin/` alone does not match the request `/admin`, which then
-  falls through to the token-only route. → **MUST-FIX** if either deviates.
+  falls through to the token-only route. `register-static` matches only `GET`
+  of `/` exact, the `/assets/` prefix and `/config.json` exact, and sends only
+  to `frontend:8080`; it is the one route whose policy admits callers with no
+  token, and nothing carrying workspace data may be served under its paths.
+  → **MUST-FIX** if any of the three deviates.
 
 - **Does any new Deny rule match the infra-injected identity headers
   (`x-user-id`, `x-user-email`, `x-user-roles`)?**
@@ -196,9 +200,10 @@ deviation silently breaks the entire identity model.*
 - **Does every `authorization` block set `defaultAction: Deny`, and does every
   `Allow` rule name a `jwt` principal?**
   An Allow rule with no token principal admits anonymous callers on a route
-  meant to require a token.
-  → **MUST-FIX** if `defaultAction` is not `Deny`, or an Allow rule has no
-  `principal.jwt`.
+  meant to require a token. The one exception is `register-static`, whose
+  policy admits every client address and carries no `jwt` and no `extAuth`.
+  → **MUST-FIX** if `defaultAction` is not `Deny`, or an Allow rule on any
+  other route has no `principal.jwt`.
 
 - **For capability-URL (credential-in-URL) paths: is the JWT requirement
   exempted only there?**

@@ -135,3 +135,5 @@ Only the user writes this file, through `.claude/bin/approve-inventory`.
 - infra/terraform/envs/local/.terraform.lock.hcl
 - infra/terraform/envs/hetzner/.terraform.lock.hcl
 - tests/bats/run-suites.sh
+- tests/conftest/policy/combined/watchlist.rego
+- infra/k8s/gateway/httproute-static.yaml
